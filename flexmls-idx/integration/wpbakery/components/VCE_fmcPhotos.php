@@ -31,9 +31,25 @@ class VCE_fmcPhotos extends VCE_component {
     protected $additional_fields_selected = '';
 
     protected function setParams(){
-      if (!is_null($this->vars)){
-          extract($this->vars);
-      }
+        $vars = is_array($this->vars) ? $this->vars : array();
+        $agent = $vars['agent'] ?? null;
+        $source = $vars['source'] ?? null;
+        $source_options = $vars['source_options'] ?? null;
+        $title = $vars['title'] ?? null;
+        $title_description = $vars['title_description'] ?? null;
+        $idx_links = $vars['idx_links'] ?? null;
+        $horizontal = $vars['horizontal'] ?? null;
+        $vertical = $vars['vertical'] ?? null;
+        $image_size = $vars['image_size'] ?? null;
+        $auto_rotate = $vars['auto_rotate'] ?? null;
+        $property_type = $vars['property_type'] ?? null;
+        $property_sub_type = $vars['property_sub_type'] ?? null;
+        $location_slug = $vars['location_slug'] ?? null;
+        $display = $vars['display'] ?? null;
+        $days = $vars['days'] ?? null;
+        $sort = $vars['sort'] ?? null;
+        $additional_fields = $vars['additional_fields'] ?? null;
+        $destination = $vars['destination'] ?? null;
 
         if ( isset( $agent ) && is_array( $agent ) ) {
           $agent = array_merge(array(array('Id' => '', 'Name' => '  - Select One -  ')), $agent);

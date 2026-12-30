@@ -135,7 +135,8 @@ class flexmlsConnectPageListingDetails extends flexmlsConnectPageCore {
 
   /**
    * 301 to the canonical address URL when the requested IDX slug doesn't match it
-   * (any "*-mls_{id}" slug otherwise serves the listing).
+   * (any "*-mls_{id}" slug otherwise serves the listing) or the request path is
+   * missing the canonical's trailing slash.
    *
    * Only runs for real IDX listing URLs (fmc_tag / fmc_vow_tag). Shortcode and
    * widget embeds call pre_tasks() with a synthetic "-mls_{id}" tag on normal
@@ -146,6 +147,11 @@ class flexmlsConnectPageListingDetails extends flexmlsConnectPageCore {
       return;
     }
     if ( headers_sent() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
+      return;
+    }
+    // As in redirect_canonical(): a 301 would turn a POST into a GET and drop its body.
+    $method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_key( $_SERVER['REQUEST_METHOD'] ) ) : 'GET';
+    if ( ! in_array( $method, array( 'GET', 'HEAD' ), true ) ) {
       return;
     }
     // Shortcode/widget embeds are not IDX permalink requests.
@@ -165,10 +171,14 @@ class flexmlsConnectPageListingDetails extends flexmlsConnectPageCore {
     }
     $canonical_slug = basename( untrailingslashit( (string) wp_parse_url( $canonical_url, PHP_URL_PATH ) ) );
     $request_slug   = untrailingslashit( (string) $idx_tag );
-    if ( '' === $canonical_slug || $canonical_slug === $request_slug ) {
+    // The fmc_tag query var never includes the trailing slash, so check the request path.
+    $request_uri    = isset( $_SERVER['REQUEST_URI'] ) ? esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '';
+    $request_path   = (string) wp_parse_url( $request_uri, PHP_URL_PATH );
+    $has_slash      = ( '' === $request_path || '/' === substr( $request_path, -1 ) );
+    if ( '' === $canonical_slug || ( $canonical_slug === $request_slug && $has_slash ) ) {
       return;
     }
-    $query = isset( $_SERVER['QUERY_STRING'] ) ? (string) wp_unslash( $_SERVER['QUERY_STRING'] ) : '';
+    $query = (string) wp_parse_url( $request_uri, PHP_URL_QUERY );
     $redirect_url = ( '' !== $query ) ? $canonical_url . '?' . $query : $canonical_url;
     wp_safe_redirect( $redirect_url, 301, 'Flexmls IDX' );
     exit;
@@ -552,8 +562,6 @@ class flexmlsConnectPageListingDetails extends flexmlsConnectPageCore {
           'title': 'Schedule a Showing',
           'subject': '<?php echo $one_line_address_add_slashes; ?> - MLS# <?php echo addslashes($sf['ListingId']); ?>',
           'agentName': '<?php echo addslashes($api_my_account['Name'])?>',
-          'agentEmail': '<?php echo $this->contact_form_agent_email($sf); ?>',
-          'officeEmail': '<?php echo $this->contact_form_office_email($sf); ?>',
           'phoneRequired': <?php echo $phone_req ? 'true' : 'false'; ?>,
           'addressRequired': <?php echo $address_req ? 'true' : 'false'; ?>
           <?php if( isset($options['contact_disclaimer']) ) : ?>
@@ -567,8 +575,6 @@ class flexmlsConnectPageListingDetails extends flexmlsConnectPageCore {
       <button onclick="flexmls_connect.contactForm({
         'title': 'Ask a Question',
         'subject': '<?php echo $one_line_address_add_slashes; ?> - MLS# <?php echo addslashes($sf['ListingId'])?> ',
-        'agentEmail': '<?php echo $this->contact_form_agent_email($sf); ?>',
-        'officeEmail': '<?php echo $this->contact_form_office_email($sf); ?>',
         'id': '<?php echo addslashes($sf['ListingId']); ?>',
         'listingId': '<?php echo addslashes( $sf['ListingId'] ?? '' ); ?>',
         'listingKey': '<?php echo addslashes( $sf['ListingKey'] ?? '' ); ?>',
@@ -948,7 +954,8 @@ class flexmlsConnectPageListingDetails extends flexmlsConnectPageCore {
         }
 
         if ( flexmlsConnect::mls_requires_agent_email_in_listing_details() ) {
-          echo " | " . esc_html( $sf['ListAgentEmail'] ?? '' );
+          // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- antispambot() emits HTML entities to deter email harvesters; esc_html() would double-encode and break it.
+          echo " | " . antispambot( sanitize_email( $sf['ListAgentEmail'] ?? '' ) );
         }
         echo "</div>";
       }
@@ -977,8 +984,14 @@ class flexmlsConnectPageListingDetails extends flexmlsConnectPageCore {
                   continue;
                 }
               // Skip office and agent info if already handled by dedicated sections
-              if (isset($reqs[0]) && $reqs[0] != 'Listing Office:' && $reqs[0] != 'Listing Courtesy of' && $reqs[0] != 'Listing Agent:' && $reqs[0] != flexmlsConnect::LISTING_DETAIL_SELLING_OFFICE_LABEL) {
-                echo "<p>{$reqs[0]} {$reqs[1]}</p>";
+
+              if (isset($reqs[0]) && $reqs[0] != 'Listing Office:' && $reqs[0] != 'Listing Courtesy of' && $reqs[0] != 'Listing Agent:' && $reqs[0] != flexmlsConnect::LISTING_DETAIL_SELLING_OFFICE_LABEL && ! ( flexmlsConnect::mls_requires_agent_name_in_listing_details() && ( $reqs[0] === 'Agent Phone:' || $reqs[0] === 'Agent Email:' ) )) {
+                if ( stripos( (string) $reqs[0], 'email' ) !== false ) {
+                  // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- antispambot() emits HTML entities to deter email harvesters; esc_html() would double-encode and break it.
+                  echo "<p>" . esc_html( $reqs[0] ) . " " . antispambot( sanitize_email( $reqs[1] ) ) . "</p>";
+                } else {
+                  echo "<p>" . esc_html( $reqs[0] ) . " " . esc_html( $reqs[1] ) . "</p>";
+                }
               }
           }
       }
@@ -1811,10 +1824,37 @@ class flexmlsConnectPageListingDetails extends flexmlsConnectPageCore {
   }
 
 	function iframe_from_html_or_url( $html_or_url ) {
+		$html_or_url = (string) $html_or_url;
 		if ( strpos( $html_or_url, '<iframe' ) !== false ) {
-			return $html_or_url;
-		} else {
-			return '<iframe src="' . esc_url( $html_or_url ) . '"></iframe>';
+			// Sanitize MLS-provided embed markup: keep the iframe (and simple wrappers)
+			// but strip scripts, event handlers, and unsafe protocols/attributes.
+			$allowed = array(
+				'iframe' => array(
+					'src'             => true,
+					'width'           => true,
+					'height'          => true,
+					'title'           => true,
+					'name'            => true,
+					'class'           => true,
+					'id'              => true,
+					'style'           => true,
+					'scrolling'       => true,
+					'frameborder'     => true,
+					'marginwidth'     => true,
+					'marginheight'    => true,
+					'allow'           => true,
+					'allowfullscreen' => true,
+					'loading'         => true,
+					'referrerpolicy'  => true,
+					'sandbox'         => true,
+				),
+				'div'  => array( 'class' => true, 'id' => true, 'style' => true ),
+				'span' => array( 'class' => true, 'id' => true, 'style' => true ),
+				'p'    => array( 'class' => true ),
+				'br'   => array(),
+			);
+			return wp_kses( $html_or_url, $allowed );
 		}
+		return '<iframe src="' . esc_url( $html_or_url ) . '"></iframe>';
 	}
 }

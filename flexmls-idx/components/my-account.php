@@ -97,7 +97,10 @@ class fmcAccount extends fmcWidget {
     global $fmc_api;
     global $fmc_plugin_url;
     global $fmc_api_portal;
-    extract($args);
+    $before_widget = $args['before_widget'] ?? '';
+    $before_title = $args['before_title'] ?? '';
+    $after_title = $args['after_title'] ?? '';
+    $after_widget = $args['after_widget'] ?? '';
     ob_start();
 
     if (!$fmc_api_portal->is_logged_in()){
@@ -200,10 +203,20 @@ class fmcAccount extends fmcWidget {
     $shown_fields = trim($settings['shown_fields']);
     $show_shown_fields = explode(",", $shown_fields);
 
+    // Fetch the portal contact once so we can tell whether the session is still alive. When the
+    // spark_oauth cookie is present but the access token has expired, is_logged_in() still returns
+    // true while my/contact comes back empty. In that state we must not strand the visitor on a
+    // blank card with no way to sign out or back in. (WP-1442)
+    $info = $fmc_api_portal->get_info();
+    $session_expired = empty( $info ) || empty( $info['DisplayName'] );
 
     ?><div class="my_account_outer"><?php
     if (in_array('name',$show_shown_fields)) {
-      $this->display_name();
+      $this->display_name( $info );
+    } elseif ( $session_expired ) {
+      // The name block normally carries the Sign Out link; if that block is hidden and the session
+      // looks expired, still render a Sign Out link so the visitor can recover. (WP-1442)
+      echo $this->sign_out_link();
     }?>
     <div>
     <?php
@@ -233,8 +246,8 @@ class fmcAccount extends fmcWidget {
 			<div class="my_account_inner">
 				<span class='flexmls_connect__heading'>My Searches</span><br />
 				<?php foreach( $searches as $search ) : ?>
-					<a title="<?php echo $search[ 'Description' ]; ?>" href='<?php echo flexmlsConnect::make_nice_tag_url( 'search', array( 'SavedSearch' => $search[ 'Id' ] ) ); ?>'>
-						<?php echo $search[ 'Name' ]; ?>
+					<a title="<?php echo esc_attr( $search[ 'Description' ] ?? '' ); ?>" href='<?php echo esc_url( flexmlsConnect::make_nice_tag_url( 'search', array( 'SavedSearch' => $search[ 'Id' ] ) ) ); ?>'>
+						<?php echo esc_html( $search[ 'Name' ] ?? '' ); ?>
 					</a>
 					<br/>
 				<?php endforeach; ?>
@@ -244,22 +257,39 @@ class fmcAccount extends fmcWidget {
 		return;
 	}
 
-  private function display_name(){
+  private function display_name( $info = null ){
     global $fmc_api_portal;
-    $info = $fmc_api_portal->get_info();
-    if( empty( $info ) || empty( $info[ 'DisplayName' ] ) ){
-      return;
+    if ( null === $info ) {
+      $info = $fmc_api_portal->get_info();
     }
-    ?>
-      <a href='#' style='float: right;' class=flexmls_connect_log_out>Sign Out</a>
+    $display_name = ( is_array( $info ) && ! empty( $info['DisplayName'] ) ) ? $info['DisplayName'] : '';
+
+    // Always render the Sign Out link, even when the contact lookup failed (expired session with a
+    // stale cookie), so the visitor is never stranded on a blank card. (WP-1442)
+    echo $this->sign_out_link();
+
+    if ( '' !== $display_name ) : ?>
       <span style='font-weight:bold; font-size: 1.2em;'>
         Hello,
         <span style='display: inline-block; margin-right: 10px;'>
-          <?php echo $info['DisplayName']; ?>!
+          <?php echo esc_html( $display_name ); ?>!
         </span>
       </span>
-    <?php
+    <?php else : ?>
+      <span class="flexmls_connect__session_expired">Your session has expired. Please sign in again.</span>
+    <?php endif;
     return;
+  }
+
+  /**
+   * Sign Out link markup. Kept separate from the greeting so it can be rendered even when the
+   * portal contact lookup fails (expired session). The JS handler on .flexmls_connect_log_out
+   * clears the spark_oauth cookie and reloads the page. (WP-1442)
+   *
+   * @return string
+   */
+  private function sign_out_link(){
+    return "<a href='#' style='float: right;' class='flexmls_connect_log_out'>Sign Out</a>";
   }
 
   private function display_carts(){

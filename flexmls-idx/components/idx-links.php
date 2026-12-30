@@ -25,7 +25,10 @@ class fmcIDXLinksWidget extends fmcWidget {
 
     $options = get_option('fmc_settings');
 
-    extract($args);
+    $before_widget = $args['before_widget'] ?? '';
+    $before_title = $args['before_title'] ?? '';
+    $after_title = $args['after_title'] ?? '';
+    $after_widget = $args['after_widget'] ?? '';
 
     if ($type == "widget" && empty($settings['title']) && flexmlsConnect::use_default_titles()) {
       $settings['title'] = "IDX Links";

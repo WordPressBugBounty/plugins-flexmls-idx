@@ -30,7 +30,10 @@ class fmcSearch extends fmcSearch_v1 {
 
 		global $fmc_api;
 
-		extract( $args );
+		$before_widget = $args['before_widget'] ?? '';
+		$before_title = $args['before_title'] ?? '';
+		$after_title = $args['after_title'] ?? '';
+		$after_widget = $args['after_widget'] ?? '';
 
 		$this->widget_settings = $settings;
 

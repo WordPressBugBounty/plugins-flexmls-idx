@@ -179,10 +179,12 @@ class flexmlsConnectPageSearchResults extends flexmlsConnectPageCore {
 	public static function save_user_search() {
 		flexmls_verify_ajax_nonce();
 		$api = new flexmlsConnectPortalUser(null, null);
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- Nonce verified above via flexmls_verify_ajax_nonce() (check_ajax_referer()).
 		$result = $api->CreateSavedSearch( json_encode( [ "D" => [
-			"Name" => stripslashes( $_POST['name'] ),
-			 "Filter" => stripslashes( $_POST['filter'] )
+			"Name" => sanitize_text_field( wp_unslash( $_POST['name'] ?? '' ) ),
+			"Filter" => sanitize_text_field( wp_unslash( $_POST['filter'] ?? '' ) )
 		] ] ) );
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
 		self::purge_saved_searches_cache();
 
@@ -190,12 +192,10 @@ class flexmlsConnectPageSearchResults extends flexmlsConnectPageCore {
 		if ( is_array( $result ) && isset( $result[0]['Id'] ) ) {
 			$saved_search_url = flexmlsConnect::make_nice_tag_url( 'search', array( 'SavedSearch' => $result[0]['Id'] ) );
 		}
-		echo json_encode( array(
+		wp_send_json( array(
 			'result' => $result,
 			'saved_search_url' => $saved_search_url,
 		) );
-
-		wp_die();
 	}
 
 	public static function purge_saved_searches_cache() {
@@ -634,8 +634,6 @@ class flexmlsConnectPageSearchResults extends flexmlsConnectPageCore {
 				<button onclick="flexmls_connect.contactForm({
 					'title': 'Ask a Question',
 					'subject': '<?php echo addslashes($one_line_address_add_slashes); ?> - MLS# <?php echo addslashes($sf['ListingId'])?> ',
-					'agentEmail': '<?php echo $this->contact_form_agent_email($sf); ?>',
-					'officeEmail': '<?php echo $this->contact_form_office_email($sf); ?>',
 					'listingId': '<?php echo addslashes($sf['ListingId']); ?>',
 					'listingKey': '<?php echo addslashes( $sf['ListingKey'] ?? '' ); ?>',
 					'phoneRequired': <?php echo $phone_req ? 'true' : 'false'; ?>,
@@ -746,8 +744,8 @@ class flexmlsConnectPageSearchResults extends flexmlsConnectPageCore {
 					if ($reqs[0] == 'Agent Email:') {
 						$agent_info_parts = array();
 						
-						// Add email
-						$agent_info_parts[] = esc_html( $sf['ListAgentEmail'] ?? '' );
+						// Add email (obfuscated with antispambot() to deter harvesters; renders normally in the browser)
+						$agent_info_parts[] = antispambot( sanitize_email( $sf['ListAgentEmail'] ?? '' ) );
 						
 						// Add phone if required
 						if ( flexmlsConnect::mls_requires_agent_phone_in_search_results() ) {
@@ -757,6 +755,7 @@ class flexmlsConnectPageSearchResults extends flexmlsConnectPageCore {
 							}
 						}
 						
+						// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- parts are individually escaped (esc_html) / obfuscated (antispambot); re-escaping would double-encode the email entities.
 						echo "<div class='flexmls_connect__zebra'><span class='flexmls_connect__field_value'>" . implode( ' | ', $agent_info_parts ) . "</span></div>";
 					} else {
           echo  "<div class='flexmls_connect__zebra'><span class='flexmls_connect__field_label'>{$reqs[0]} </span><span class='flexmls_connect__field_value'>{$reqs[1]}</span></div>";

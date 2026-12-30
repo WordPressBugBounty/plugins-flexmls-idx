@@ -141,18 +141,118 @@ class flexmlsConnectPortalUser extends flexmlsAPI_OAuth {
 		return setcookie( 'spark_oauth', $value, self::spark_oauth_cookie_options( $expires ) );
 	}
 
+	/* ------------------------------------------------------------------ *
+	 * OAuth CSRF state nonce (WP-1446)
+	 *
+	 * A random nonce is stored in a short-lived HttpOnly cookie and echoed through the OAuth
+	 * `state` parameter. On callback the two are compared, so an attacker cannot trick a visitor
+	 * into completing a login with an authorization code the attacker obtained (login CSRF /
+	 * session fixation). Enforcement is defensive: if the cookie is absent on callback (e.g. an
+	 * aggressive CDN stripped or cached the Set-Cookie, or cookies are disabled) the login is
+	 * allowed so portal sign-in keeps working, unless the `fmc_oauth_state_strict` filter opts in.
+	 * ------------------------------------------------------------------ */
+
+	public static function oauth_state_cookie_name(){
+		return 'fmc_oauth_state';
+	}
+
+	private static function is_valid_oauth_state_nonce( $value ){
+		return is_string( $value ) && (bool) preg_match( '/^[a-f0-9]{32}$/', $value );
+	}
+
+	/**
+	 * Ensure a CSRF state nonce cookie exists for this browser. Hooked on `init`; set-if-absent so
+	 * the value is stable across page loads and multiple tabs. Skipped on the OAuth callback itself
+	 * so we never clobber the browser-sent nonce before it can be verified.
+	 */
+	public static function ensure_oauth_state_cookie(){
+		if( headers_sent() ){
+			return;
+		}
+		// The callback carries both code and state; don't mint a new nonce there.
+		if( isset( $_GET[ 'code' ] ) && isset( $_GET[ 'state' ] ) ){
+			return;
+		}
+		$name = self::oauth_state_cookie_name();
+		if( isset( $_COOKIE[ $name ] ) && self::is_valid_oauth_state_nonce( $_COOKIE[ $name ] ) ){
+			return;
+		}
+		$nonce = bin2hex( random_bytes( 16 ) );
+		if( setcookie( $name, $nonce, self::spark_oauth_cookie_options( time() + HOUR_IN_SECONDS ) ) ){
+			// Mirror into $_COOKIE so a login link rendered later this same request embeds it.
+			$_COOKIE[ $name ] = $nonce;
+		}
+	}
+
+	/**
+	 * The CSRF state nonce currently stored for this browser (empty string when none/invalid).
+	 */
+	public static function get_oauth_state_nonce(){
+		$name = self::oauth_state_cookie_name();
+		if( isset( $_COOKIE[ $name ] ) && self::is_valid_oauth_state_nonce( $_COOKIE[ $name ] ) ){
+			return $_COOKIE[ $name ];
+		}
+		return '';
+	}
+
+	/**
+	 * Verify the nonce echoed back in the OAuth `state` against the one stored for this browser.
+	 *
+	 * @param string $state_nonce Nonce extracted from the returned state parameter.
+	 * @return bool True when the login may proceed, false when it must be rejected.
+	 */
+	public static function verify_oauth_state_nonce( $state_nonce ){
+		$cookie_nonce = self::get_oauth_state_nonce();
+		$strict       = (bool) apply_filters( 'fmc_oauth_state_strict', false );
+
+		if( '' === $cookie_nonce ){
+			if( $strict ){
+				return false;
+			}
+			error_log( 'Flexmls IDX: OAuth state nonce cookie missing on callback; allowing login (WP-1446, defensive mode).' );
+			return true;
+		}
+
+		return is_string( $state_nonce ) && '' !== $state_nonce && hash_equals( $cookie_nonce, $state_nonce );
+	}
+
+	/**
+	 * Expire the CSRF state nonce cookie (single-use: called after a successful login).
+	 */
+	public static function clear_oauth_state_nonce(){
+		if( headers_sent() ){
+			return;
+		}
+		$name = self::oauth_state_cookie_name();
+		setcookie( $name, '', self::spark_oauth_cookie_options( time() - DAY_IN_SECONDS ) );
+		unset( $_COOKIE[ $name ] );
+	}
+
 	private function parse_spark_oauth_raw(){
 		global $spark_oauth_global;
 
-		if( isset( $_COOKIE[ 'spark_oauth' ] ) && '' !== $_COOKIE[ 'spark_oauth' ] ){
-			$decoded = json_decode( stripslashes( $_COOKIE[ 'spark_oauth' ] ), true );
-			if( is_array( $decoded ) ){
-				return $decoded;
-			}
-		}
-
+		// In-request cache: reflects the most recent write (login/refresh) this request. (WP-1445)
 		if( !empty( $spark_oauth_global ) && is_array( $spark_oauth_global ) ){
 			return $spark_oauth_global;
+		}
+
+		if( ! isset( $_COOKIE[ 'spark_oauth' ] ) || '' === $_COOKIE[ 'spark_oauth' ] ){
+			return array();
+		}
+
+		$cookie = (string) $_COOKIE[ 'spark_oauth' ];
+
+		// New model (WP-1445): the cookie holds an opaque session id; the tokens live server-side.
+		if( \FlexMLS\Portal\SessionStore::looks_like_session_id( $cookie ) ){
+			$tokens = \FlexMLS\Portal\SessionStore::read( $cookie );
+			return is_array( $tokens ) ? $tokens : array();
+		}
+
+		// Legacy (pre-WP-1445): the cookie held the inline JSON token payload. Keep these visitors
+		// signed in; they are upgraded to a server-side session on their next token write/refresh.
+		$decoded = json_decode( stripslashes( $cookie ), true );
+		if( is_array( $decoded ) ){
+			return $decoded;
 		}
 
 		return array();
@@ -190,7 +290,19 @@ class flexmlsConnectPortalUser extends flexmlsAPI_OAuth {
 	}
 
 	private function clear_spark_oauth_cookie(){
+		self::clear_session();
+	}
+
+	/**
+	 * Destroy the current portal session: delete the server-side record (WP-1445), clear the
+	 * in-request cache, and expire the cookie. Static so logout flows outside an instance can
+	 * reuse it.
+	 */
+	public static function clear_session(){
 		global $spark_oauth_global;
+		if( isset( $_COOKIE[ 'spark_oauth' ] ) ){
+			\FlexMLS\Portal\SessionStore::delete( (string) $_COOKIE[ 'spark_oauth' ] );
+		}
 		$spark_oauth_global = array();
 		self::set_spark_oauth_cookie( '', time() - DAY_IN_SECONDS );
 		unset( $_COOKIE[ 'spark_oauth' ] );
@@ -202,6 +314,7 @@ class flexmlsConnectPortalUser extends flexmlsAPI_OAuth {
   */
 	public function is_logged_in(){
 		if( !empty( $this->get_spark_oauth() ) ){
+			$this->maybe_rotate_session();
 			return true;
 		}
 		if( isset( $_COOKIE[ 'spark_oauth' ] ) && '' !== $_COOKIE[ 'spark_oauth' ] ){
@@ -210,12 +323,43 @@ class flexmlsConnectPortalUser extends flexmlsAPI_OAuth {
 		return false;
 	}
 
+	/**
+	 * Periodically re-issue the client session id (session-fixation mitigation / sliding expiry),
+	 * at most once per request and only in a safe context where we can set a response cookie.
+	 * Only applies to server-side sessions (WP-1445); legacy inline cookies are left alone. (WP-1445)
+	 */
+	private function maybe_rotate_session(){
+		static $done = false;
+		if( $done ){
+			return;
+		}
+		$done = true;
+
+		// Don't rotate on AJAX/REST/CLI or once output has started: a new Set-Cookie would be lost,
+		// and a concurrent background request could still be carrying the old id.
+		if( headers_sent() || wp_doing_ajax() || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || ( defined( 'WP_CLI' ) && WP_CLI ) ){
+			return;
+		}
+		if( ! isset( $_COOKIE[ 'spark_oauth' ] ) ){
+			return;
+		}
+		$id = (string) $_COOKIE[ 'spark_oauth' ];
+		if( ! \FlexMLS\Portal\SessionStore::looks_like_session_id( $id ) ){
+			return;
+		}
+		$new_id = \FlexMLS\Portal\SessionStore::maybe_rotate( $id );
+		if( $new_id !== $id ){
+			self::set_spark_oauth_cookie( $new_id, time() + 30 * DAY_IN_SECONDS );
+			$_COOKIE[ 'spark_oauth' ] = $new_id;
+		}
+	}
+
   /**
   * Logs user out. Does NOT end the user's SESSION.
   * Does NOT delete any cookies which may exist.
   */
 	public function log_out(){
-		self::set_spark_oauth_cookie( json_encode( array() ), time() - DAY_IN_SECONDS );
+		self::clear_session(); // Delete the server-side session record and expire the cookie. (WP-1445)
 		$OAuth = new \SparkAPI\OAuth();
 		//$OAuth->log_out();
 		$request = $OAuth->sign_request( array(
@@ -288,6 +432,13 @@ class flexmlsConnectPortalUser extends flexmlsAPI_OAuth {
     }
     else
       $state = "$protocol://" . (isset($_SERVER['HTTP_HOST']) ? $_SERVER['HTTP_HOST'] : '') . (isset($_SERVER['REQUEST_URI']) ? $_SERVER['REQUEST_URI'] : '');
+
+    // Embed the CSRF state nonce so it round-trips through Spark and can be verified on
+    // callback. Stripped from the return URL again in the callback handler. (WP-1446)
+    $state_nonce = self::get_oauth_state_nonce();
+    if ( '' !== $state_nonce ) {
+      $state = add_query_arg( 'fmc_oauth_state', $state_nonce, $state );
+    }
 
     $page_conditions = array(
       'response_type' =>'code',
@@ -368,20 +519,47 @@ class flexmlsConnectPortalUser extends flexmlsAPI_OAuth {
 		$response = $this->make_api_call( 'POST', 'oauth2/grant', '1s', array(), json_encode( $body ) );
 
 		if( isset( $response[ 'access_token' ] ) ){
+			// A refresh_token grant does not always return a new refresh token; keep the existing one
+			// so the session can still be refreshed again later. (WP-1443)
+			$refresh_token = ( isset( $response[ 'refresh_token' ] ) && '' !== $response[ 'refresh_token' ] )
+				? $response[ 'refresh_token' ]
+				: ( is_array( $spark_oauth ) && ! empty( $spark_oauth[ 'refresh_token' ] ) ? $spark_oauth[ 'refresh_token' ] : null );
 			$spark_oauth_global = array(
 				'access_token' => $response[ 'access_token' ],
 				'last_token' => $response[ 'access_token' ],
-				'refresh_token' => $response[ 'refresh_token' ]
+				'refresh_token' => $refresh_token
 			);
-			self::set_spark_oauth_cookie( json_encode( $spark_oauth_global ), time() + 30 * DAY_IN_SECONDS );
+			// Persist the tokens server-side and put only an opaque session id in the cookie. The
+			// in-request cache ($spark_oauth_global) is set above so this request still works even if
+			// storage is unavailable, and persist_spark_oauth reuses the existing session id (if any)
+			// so a token refresh keeps the same session. (WP-1445)
+			if( null === $this->persist_spark_oauth( $spark_oauth_global ) ){
+				// Server-side storage unavailable (e.g. no OpenSSL). Log it; the session won't persist
+				// across requests, but we never fall back to writing raw tokens into the cookie. (WP-1445)
+				error_log( 'Flexmls IDX: unable to persist portal OAuth session server-side (WP-1445).' );
+			}
 			//$this->SetAccessToken( $response[ 'access_token' ] );
 			//$this->SetRefreshToken( $response[ 'refresh_token' ] );
 			if( is_callable( $this->access_change_callback ) ){
-				call_user_func( $this->access_change_callback, 'oauth', array( 'access_token' => $response[ 'access_token' ], 'refresh_token' => $response[ 'refresh_token' ] ));
+				call_user_func( $this->access_change_callback, 'oauth', array( 'access_token' => $response[ 'access_token' ], 'refresh_token' => $refresh_token ));
 			}
 			return true;
 		}
 		return false;
+	}
+
+	/**
+	 * Attempt to renew the portal user's OAuth access token using the stored refresh token.
+	 * On success the stored portal session is updated with the new tokens. (WP-1443)
+	 *
+	 * @return bool True if a new access token was obtained.
+	 */
+	private function refresh_oauth_token(){
+		$spark_oauth = $this->parse_spark_oauth_raw();
+		if( ! is_array( $spark_oauth ) || empty( $spark_oauth[ 'refresh_token' ] ) ){
+			return false;
+		}
+		return (bool) $this->Grant( $spark_oauth[ 'refresh_token' ], 'refresh_token' );
 	}
 
 	function make_api_call( $method, $service, $cache_time = 0, $params = array(), $post_data = null, $a_retry = false ){
@@ -389,13 +567,20 @@ class flexmlsConnectPortalUser extends flexmlsAPI_OAuth {
 		$oauth_token = $this->get_oauth_access_token( $spark_oauth );
 
 		if( $this->is_portal_user_service( $service ) && empty( $oauth_token ) ){
-			return array(
-				'D' => array(
-					'Success' => false,
-					'Code' => 401,
-					'Message' => 'Portal login required',
-				),
-			);
+			// No usable access token on hand, but a stored refresh token may let us silently
+			// re-establish the session instead of forcing the visitor to log in again. (WP-1443)
+			if( ! $a_retry && $this->refresh_oauth_token() ){
+				$oauth_token = $this->get_oauth_access_token( $this->get_spark_oauth() );
+			}
+			if( empty( $oauth_token ) ){
+				return array(
+					'D' => array(
+						'Success' => false,
+						'Code' => 401,
+						'Message' => 'Portal login required',
+					),
+				);
+			}
 		}
 
 		if( !empty( $oauth_token ) ){
@@ -451,15 +636,32 @@ class flexmlsConnectPortalUser extends flexmlsAPI_OAuth {
 				return $return;
 			}
 			if( array_key_exists( 'D', $json ) ){
-				if( true == $json[ 'D' ][ 'Success' ] && 'GET' == strtoupper( $method ) && $service != 'oauth2/grant' ){
+				$d_success = isset( $json[ 'D' ][ 'Success' ] ) && true == $json[ 'D' ][ 'Success' ];
+				if( $d_success && 'GET' == strtoupper( $method ) && $service != 'oauth2/grant' ){
 					//set_transient( 'flexmls_query_' . $request[ 'transient_name' ], $json, $seconds_to_cache );
-				} elseif( ! $a_retry && $this->response_requires_auth_token_refresh( $json ) ){
-					if( ! \FlexMLS\Admin\ConnectionPause::should_block_auto_token_refresh() ){
+				} elseif( ! $a_retry && ! $d_success && ! \FlexMLS\Admin\ConnectionPause::should_block_auto_token_refresh() ){
+					$http_code          = (int) wp_remote_retrieve_response_code( $response );
+					$needs_auth_refresh = $this->response_requires_auth_token_refresh( $json );
+					$refreshed          = false;
+
+					// Portal (OAuth) user calls: the visitor's access token may have expired. Renew it
+					// from the stored refresh token so they stay signed in rather than being silently
+					// logged out. (WP-1443)
+					if( $this->is_portal_user_service( $service ) && ( $needs_auth_refresh || 401 === $http_code ) ){
+						$refreshed = $this->refresh_oauth_token();
+					}
+
+					// Plugin API session AuthToken refresh (existing behavior).
+					if( $needs_auth_refresh ){
 						delete_transient( 'flexmls_auth_token' );
 						$SparkAPI = new \SparkAPI\Core();
 						if( $SparkAPI->generate_auth_token( 'auto' ) ){
-							$json = $this->make_api_call( $method, $service, 0, $params, $post_data, true );
+							$refreshed = true;
 						}
+					}
+
+					if( $refreshed ){
+						$json = $this->make_api_call( $method, $service, 0, $params, $post_data, true );
 					}
 				}
 			}
@@ -503,10 +705,9 @@ class flexmlsConnectPortalUser extends flexmlsAPI_OAuth {
 		}
 
 		$spark_oauth[ 'access_token' ] = $token;
-		$spark_oauth_global[ 'access_token' ] = $token;
 		$spark_oauth[ 'last_token' ] = $token;
-		$spark_oauth_global[ 'last_token' ] = $token;
-		self::set_spark_oauth_cookie( json_encode( $spark_oauth ), time() + 30 * DAY_IN_SECONDS );
+		$spark_oauth_global = $spark_oauth;
+		$this->persist_spark_oauth( $spark_oauth );
 	}
 
 	function SetRefreshToken($token) {
@@ -517,8 +718,25 @@ class flexmlsConnectPortalUser extends flexmlsAPI_OAuth {
 		}
 
 		$spark_oauth[ 'refresh_token' ] = $token;
-		$spark_oauth_global[ 'refresh_token' ] = $token;
-		self::set_spark_oauth_cookie( json_encode( $spark_oauth ), time() + 30 * DAY_IN_SECONDS );
+		$spark_oauth_global = $spark_oauth;
+		$this->persist_spark_oauth( $spark_oauth );
+	}
+
+	/**
+	 * Persist a token payload server-side and keep only the opaque session id in the cookie,
+	 * preserving the session-id-only invariant for any writer. (WP-1445)
+	 */
+	private function persist_spark_oauth( array $spark_oauth ){
+		$existing_id = ( isset( $_COOKIE[ 'spark_oauth' ] ) && \FlexMLS\Portal\SessionStore::looks_like_session_id( $_COOKIE[ 'spark_oauth' ] ) )
+			? (string) $_COOKIE[ 'spark_oauth' ]
+			: null;
+		$session_id = \FlexMLS\Portal\SessionStore::store( $spark_oauth, $existing_id );
+		if( null !== $session_id ){
+			self::set_spark_oauth_cookie( $session_id, time() + 30 * DAY_IN_SECONDS );
+			// Mirror into $_COOKIE so a read later in this same request sees the new session id.
+			$_COOKIE[ 'spark_oauth' ] = $session_id;
+		}
+		return $session_id;
 	}
 
 	function sign_request( $request ){

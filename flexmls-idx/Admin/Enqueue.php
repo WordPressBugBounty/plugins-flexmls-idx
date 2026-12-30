@@ -186,6 +186,33 @@ class Enqueue {
 		wp_enqueue_style( 'wp-jquery-ui-dialog' );
 		wp_enqueue_style( 'fmc_connect', plugins_url( 'assets/css/style.css', dirname( __FILE__ ) ), array(), FMC_PLUGIN_VERSION );
 
+		// Version 2 listing gallery: Swiper assets only when slider engine is selected.
+		$v2_listing_gallery_engine = ( isset( $options['v2_listing_gallery_engine'] ) && in_array( $options['v2_listing_gallery_engine'], array( 'mosaic', 'filmstrip', 'swiper', 'owl' ), true ) )
+			? $options['v2_listing_gallery_engine']
+			: 'mosaic';
+		$search_listing_template_version = isset( $options['search_listing_template_version'] ) ? $options['search_listing_template_version'] : 'v1';
+		if ( 'swiper' === $v2_listing_gallery_engine && 'v2' === $search_listing_template_version ) {
+			$swiper_js  = dirname( __DIR__ ) . '/assets/js/vendor/swiper-bundle.min.js';
+			$swiper_css = dirname( __DIR__ ) . '/assets/css/vendor/swiper-bundle.min.css';
+			$swiper_ver = FMC_PLUGIN_VERSION;
+			if ( file_exists( $swiper_js ) ) {
+				$swiper_ver .= '-' . (string) filemtime( $swiper_js );
+			}
+			wp_enqueue_style(
+				'fmc_swiper',
+				plugins_url( 'assets/css/vendor/swiper-bundle.min.css', dirname( __FILE__ ) ),
+				array( 'fmc_connect' ),
+				file_exists( $swiper_css ) ? ( FMC_PLUGIN_VERSION . '-' . filemtime( $swiper_css ) ) : $swiper_ver
+			);
+			wp_enqueue_script(
+				'fmc_swiper',
+				plugins_url( 'assets/js/vendor/swiper-bundle.min.js', dirname( __FILE__ ) ),
+				array(),
+				$swiper_ver,
+				false
+			);
+		}
+
 	}
 
 	/**

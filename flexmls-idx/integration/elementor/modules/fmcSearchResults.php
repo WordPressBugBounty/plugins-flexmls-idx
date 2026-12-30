@@ -24,7 +24,17 @@ class EL_fmcSearchResults extends EL_FMC_shortcode{
     }
 
     protected function setControlls() {
-        extract($this->integration_control_vars());
+        $vars = $this->integration_control_vars();
+        $special_neighborhood_title_ability = $vars['special_neighborhood_title_ability'] ?? null;
+        $api_links = $vars['api_links'] ?? null;
+        $source_options = $vars['source_options'] ?? null;
+        $api_property_type_options = $vars['api_property_type_options'] ?? null;
+        $agent = $vars['agent'] ?? null;
+        $portal_slug = $vars['portal_slug'] ?? null;
+        $display_options = $vars['display_options'] ?? null;
+        $display_day_options = $vars['display_day_options'] ?? null;
+        $sort_options = $vars['sort_options'] ?? null;
+        $listings_per_page_options = $vars['listings_per_page_options'] ?? null;
 
         $this->add_control(
             'title',

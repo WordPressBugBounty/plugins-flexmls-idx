@@ -9,9 +9,12 @@ class VCE_fmcLocationLinks extends VCE_component {
     }
 
     protected function setParams(){
-        if (!is_null($this->vars)){
-            extract($this->vars);
-        }
+        $vars = is_array($this->vars) ? $this->vars : array();
+        $api_links = $vars['api_links'] ?? null;
+        $property_type = $vars['property_type'] ?? null;
+        $location_slug = $vars['location_slug'] ?? null;
+        $default_view = $vars['default_view'] ?? null;
+        $destination = $vars['destination'] ?? null;
 
         $fmc_params = array(
             array(

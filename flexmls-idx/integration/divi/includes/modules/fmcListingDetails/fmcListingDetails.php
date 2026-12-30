@@ -3,7 +3,8 @@
 class FMCD_fmcListingDetails extends FMCD_module {
 
 	public function get_fields() {
-		extract($this->module_info['vars']);
+		$vars = $this->module_info['vars'];
+		$title = $vars['title'] ?? null;
 
 		return array(
 			'listing' => array(

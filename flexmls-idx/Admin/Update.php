@@ -14,6 +14,8 @@ class Update {
 		$SparkAPI->clear_cache();
 		// After cache wipe, refresh account health / entitlement / ConnectionPause.
 		\FlexMLS\Admin\ApiMessages::ensure_spark_account_bootstrap();
+		// Remove expired portal sessions. (WP-1445)
+		\FlexMLS\Portal\SessionStore::purge_expired();
 	}
 
 	/**
@@ -110,5 +112,8 @@ class Update {
 		update_option( 'fmc_cache_version', 1 );
 
 		self::maybe_migrate_tracked_transients_autoload();
+
+		// Create/upgrade the server-side portal session table. (WP-1445)
+		\FlexMLS\Portal\SessionStore::install();
 	}
 }

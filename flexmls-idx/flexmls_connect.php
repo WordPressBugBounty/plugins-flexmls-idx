@@ -5,10 +5,10 @@ Plugin Name: Flexmls® IDX
 Plugin URI: https://fbsidx.com/help
 Description: Provides Flexmls&reg; Customers with Flexmls&reg; IDX features on their WordPress websites. <strong>Tips:</strong> <a href="admin.php?page=fmc_admin_settings">Activate your Flexmls&reg; IDX plugin</a> on the settings page; <a href="widgets.php">add widgets to your sidebar</a> using the Widgets Admin under Appearance; and include widgets on your posts or pages using the Flexmls&reg; IDX Widget Short-Code Generator on the Visual page editor.
 Author: FBS
-Version: 4.2.1
+Version: 4.3
 Author URI:  https://www.flexmls.com
 Requires at least: 5.0
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
 */
 
@@ -16,7 +16,7 @@ defined( 'ABSPATH' ) or die( 'This plugin requires WordPress' );
 
 const FMC_API_BASE = 'sparkapi.com';
 const FMC_API_VERSION = 'v1';
-const FMC_PLUGIN_VERSION = '4.2.1';
+const FMC_PLUGIN_VERSION = '4.3';
 
 define( 'FMC_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 
@@ -52,6 +52,7 @@ class FlexMLS_IDX {
 		require_once( 'lib/settings-page.php' );
 		require_once( 'lib/flexmlsAPI/Core.php' );
 		require_once( 'lib/flexmlsAPI/WordPressCache.php' );
+		require_once( 'lib/portal-session-store.php' );
 		require_once( 'lib/oauth-api.php' );
 		require_once( 'lib/apiauth-api.php' );
 		require_once( 'lib/fmc_settings.php' );
@@ -82,6 +83,8 @@ class FlexMLS_IDX {
 		add_action( 'admin_notices', array( $this, 'admin_notices' ) );
 		add_action( 'flexmls_hourly_cache_cleanup', array( '\FlexMLS\Admin\Update', 'hourly_cache_cleanup' ) );
 		add_action( 'init', array( $this, 'rewrite_rules' ) );
+		// Mint the OAuth CSRF state nonce cookie before any login link is rendered. (WP-1446)
+		add_action( 'init', array( 'flexmlsConnectPortalUser', 'ensure_oauth_state_cookie' ) );
 		add_action( 'parse_query', array( $this, 'parse_query' ) );
 		add_action( 'plugins_loaded', array( '\FlexMLS\Admin\Settings', 'update_settings' ), 9 );
 		add_action( 'plugins_loaded', array( '\FlexMLS\Admin\Update', 'maybe_migrate_tracked_transients_autoload' ), 5 );
@@ -407,7 +410,12 @@ class FlexMLS_IDX {
 		delete_option( 'fmc_cache_version' );
 		delete_option( 'fmc_plugin_version' );
 		delete_option( 'fmc_settings' );
-		
+
+		// Drop the server-side portal session table. The class isn't loaded by the normal
+		// constructor during an uninstall, so require it explicitly first. (WP-1445)
+		require_once( plugin_dir_path( __FILE__ ) . 'lib/portal-session-store.php' );
+		\FlexMLS\Portal\SessionStore::uninstall();
+
 		// Use nginx-compatible rewrite rule handling
 		\FlexMLS\Admin\NginxCompatibility::handle_rewrite_rules();
 	}

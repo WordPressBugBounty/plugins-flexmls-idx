@@ -418,6 +418,7 @@ class Settings {
 					case 'chartkick_turn_off':
 					case 'v2_listing_photo_click_action':
 					case 'v2_listing_photo_modal_provider':
+					case 'v2_listing_gallery_engine':
 					case 'destpref':
 					case 'listpref':
 					case 'permabase':
@@ -502,6 +503,7 @@ class Settings {
 						break;
 					case 'v2_listing_photo_click_action':
 					case 'v2_listing_photo_modal_provider':
+					case 'v2_listing_gallery_engine':
 						$fmc_settings[ $key ] = sanitize_text_field( $val );
 						break;
 					case 'search_results_fields':
@@ -532,6 +534,7 @@ class Settings {
 						break;
 					case 'v2_listing_photo_click_action':
 					case 'v2_listing_photo_modal_provider':
+					case 'v2_listing_gallery_engine':
 						$fmc_settings[ $key ] = sanitize_text_field( $val );
 						break;
 					case 'listlink':
@@ -547,6 +550,9 @@ class Settings {
 			}
 			if( !isset( $_POST[ 'fmc_settings' ][ 'v2_listing_photo_modal_provider' ] ) || ! in_array( $_POST[ 'fmc_settings' ][ 'v2_listing_photo_modal_provider' ], array( 'auto', 'cbox', 'third_party', 'none' ), true ) ){
 				$fmc_settings[ 'v2_listing_photo_modal_provider' ] = 'auto';
+			}
+			if( !isset( $_POST[ 'fmc_settings' ][ 'v2_listing_gallery_engine' ] ) || ! in_array( $_POST[ 'fmc_settings' ][ 'v2_listing_gallery_engine' ], array( 'mosaic', 'filmstrip', 'swiper', 'owl' ), true ) ){
+				$fmc_settings[ 'v2_listing_gallery_engine' ] = 'mosaic';
 			}
 
 			add_action( 'admin_notices', array( '\FlexMLS\Admin\Settings', 'did_update_settings' ) );

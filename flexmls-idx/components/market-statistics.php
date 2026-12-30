@@ -75,7 +75,10 @@
 
             global $fmc_api;
 
-            extract($args);
+            $before_widget = $args['before_widget'] ?? '';
+            $before_title = $args['before_title'] ?? '';
+            $after_title = $args['after_title'] ?? '';
+            $after_widget = $args['after_widget'] ?? '';
 
             $all_stat_types = $this->stat_types;
 

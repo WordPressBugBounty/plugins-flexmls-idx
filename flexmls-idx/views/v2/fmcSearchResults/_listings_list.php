@@ -170,7 +170,10 @@
 									<?php endif; ?>
 
 									<?php if ( flexmlsConnect::mls_requires_agent_email_in_search_results() ) : ?>
-										<?php echo " |  " . esc_html( $sf['ListAgentEmail'] ?? '' ); ?>
+										<?php
+										// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- antispambot() emits HTML entities to deter email harvesters; esc_html() would double-encode and break it.
+										echo " |  " . antispambot( sanitize_email( $sf['ListAgentEmail'] ?? '' ) );
+										?>
 									<?php endif; ?>
 								
 							</span>

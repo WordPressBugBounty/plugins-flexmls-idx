@@ -2,7 +2,11 @@
 class FMCD_fmcLocationLinks extends FMCD_module {
 
     public function get_fields() {
-       extract($this->module_info['vars']);
+       $vars = $this->module_info['vars'];
+       $property_type = $vars['property_type'] ?? null;
+       $api_links = $vars['api_links'] ?? null;
+       $default_view = $vars['default_view'] ?? null;
+       $destination = $vars['destination'] ?? null;
 
        if ( ! is_array( $property_type ) ) {
          $property_type = array();

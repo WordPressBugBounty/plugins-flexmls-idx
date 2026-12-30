@@ -4,7 +4,10 @@ class FMCD_fmcAgents extends FMCD_module {
     //if( 'fmcAgents' == $class && 'Member' == $me ){
 
     public function get_fields() {
-       extract($this->module_info['vars']);
+       $vars = $this->module_info['vars'];
+       $search = $vars['search'] ?? null;
+       $api_my_account = $vars['api_my_account'] ?? null;
+       $search_type = $vars['search_type'] ?? null;
        $fields = array(
           'title' => array(
             'label'           => esc_html__( 'Title', 'fmcd-divi' ),

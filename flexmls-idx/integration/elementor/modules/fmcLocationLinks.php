@@ -11,7 +11,12 @@
         }
   
         protected function setControlls() {
-            extract($this->integration_control_vars());
+            $vars = $this->integration_control_vars();
+            $property_type = $vars['property_type'] ?? null;
+            $api_links = $vars['api_links'] ?? null;
+            $location_slug = $vars['location_slug'] ?? null;
+            $default_view = $vars['default_view'] ?? null;
+            $destination = $vars['destination'] ?? null;
 
             if ( ! is_array( $property_type ) ) {
                 $property_type = array();

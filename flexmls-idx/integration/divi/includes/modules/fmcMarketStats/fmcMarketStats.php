@@ -6,7 +6,14 @@ class FMCD_fmcMarketStats extends FMCD_module {
     private $display_options;
 
     public function get_fields() {
-       extract($this->module_info['vars']);
+       $vars = $this->module_info['vars'];
+       $stat_types = $vars['stat_types'] ?? null;
+       $type_options = $vars['type_options'] ?? null;
+       $property_type_options = $vars['property_type_options'] ?? null;
+       $title_description = $vars['title_description'] ?? null;
+       $title = $vars['title'] ?? null;
+       $width = $vars['width'] ?? null;
+       $height = $vars['height'] ?? null;
 
        $this->stat_types = $stat_types;
        $this->type_options = $type_options;

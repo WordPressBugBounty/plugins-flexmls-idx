@@ -2,9 +2,9 @@
 Tags: flexmls, IDX, MLS search
 Contributors: flexmls
 Requires at least: 5.0
-Tested up to: 7.1.5
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 4.2.1
+Stable tag: 4.3
 
 Add Flexmls® IDX listings, market statistics, IDX searches, and a contact form on your web site.
 
@@ -84,6 +84,32 @@ Please call FBS Broker Agent Services at 866-320-9977 or <a href="https://fbspro
 
 
 == Changelog ==
+
+= 4.3 =
+New Features:
+* Version 2 listing detail pages have new photo gallery layouts. Mosaic (a large photo beside a grid of previews) is now the default, and you can switch to Filmstrip, Swiper slider, or the previous Owl Carousel on the Listing Detail settings tab.
+
+Performance & Reliability:
+* Listing pages load faster because the plugin reuses its connection to the API instead of opening a new one for every request.
+* Short interruptions in the connection to the API are retried automatically, widgets with recently cached listings keep displaying, and pages respond quickly even when the API can't be reached.
+* When listing data can't be loaded, the page is marked so page caches don't store it, and visitors see your listings again as soon as the connection recovers.
+* When a widget is temporarily unavailable, troubleshooting details (such as the widget name, IDX link, and plugin version) appear in the browser's developer console to help our support team.
+
+SEO:
+* Listing detail links now end with a trailing slash, matching each listing page's canonical URL.
+
+Listing Details:
+* Listing descriptions, disclaimers, documents, virtual tour links, and embedded media from the MLS are checked and formatted before they're displayed.
+* Listing detail maps also load when a listing appears after the page has loaded, such as in pop-up windows or themes with page transitions.
+
+Portal & Saved Searches:
+* Flexmls Portal sign-in now includes an additional automatic verification check. Visitors sign in the same way as before.
+* Portal visitors stay signed in longer because their session now renews automatically in the background.
+* When a portal session expires, the My Account card asks the visitor to sign in again and keeps the Sign Out link available.
+* Saved search names and filters are standardized when they're saved and display consistently on the My Account page.
+
+Under the Hood:
+* Streamlined how widgets and the Elementor and WPBakery modules pass settings to their templates. Your pages look the same.
 
 = 4.2.1 =
 * IDX Slideshow listing links are now cleaner and more consistent with the rest of the site.

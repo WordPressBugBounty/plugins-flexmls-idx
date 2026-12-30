@@ -11,9 +11,22 @@ class VCE_fmcSearch extends VCE_component {
 
     protected function setParams(){
 
-        if (!is_null($this->vars)){
-          extract($this->vars);
-        }
+        $vars = is_array($this->vars) ? $this->vars : array();
+        $mls_allows_sold_searching = $vars['mls_allows_sold_searching'] ?? null;
+        $idx_links = $vars['idx_links'] ?? null;
+        $idx_links_default = $vars['idx_links_default'] ?? null;
+        $on_off_options = $vars['on_off_options'] ?? null;
+        $destination_options = $vars['destination_options'] ?? null;
+        $property_types = $vars['property_types'] ?? null;
+        $selected_property_types = $vars['selected_property_types'] ?? null;
+        $available_fields = $vars['available_fields'] ?? null;
+        $selected_std_fields = $vars['selected_std_fields'] ?? null;
+        $theme_options = $vars['theme_options'] ?? null;
+        $default_view_options = $vars['default_view_options'] ?? null;
+        $listings_per_page_options = $vars['listings_per_page_options'] ?? null;
+        $orientation_options = $vars['orientation_options'] ?? null;
+        $border_style_options = $vars['border_style_options'] ?? null;
+        $submit_button_options = $vars['submit_button_options'] ?? null;
 
         $pp = '';
         $fmc_params = array(

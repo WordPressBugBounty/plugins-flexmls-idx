@@ -64,7 +64,6 @@ class VCE_component {
     }
 
     protected function setParams(){
-        extract($this->vars);
         $fmc_params = array();
         return $fmc_params;
     }

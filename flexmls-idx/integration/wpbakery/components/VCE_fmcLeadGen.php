@@ -25,7 +25,13 @@ class VCE_fmcLeadGen extends VCE_component {
 
     protected function setParams(){       
 
-        extract($this->vars);
+        $vars = is_array($this->vars) ? $this->vars : array();
+        $title = $vars['title'] ?? null;
+        $title_description = $vars['title_description'] ?? null;
+        $blurb = $vars['blurb'] ?? null;
+        $success_message = $vars['success_message'] ?? null;
+        $buttontext = $vars['buttontext'] ?? null;
+        $use_captcha = $vars['use_captcha'] ?? null;
 
         $fmc_params = array(
             array(

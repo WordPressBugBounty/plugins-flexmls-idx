@@ -98,11 +98,27 @@ class Core {
 	/** Seconds allowed to establish the TCP/TLS connection to Spark. */
 	private const HTTP_CONNECT_TIMEOUT = 5;
 
+	/**
+	 * Milliseconds allowed to establish the TCP/TLS connection to Spark, per attempt.
+	 * Healthy connects complete in well under this; a failed connect is retried once
+	 * (see with_spark_http_timeouts), so worst-case connect time stays near the old 5s.
+	 */
+	private const HTTP_CONNECT_TIMEOUT_MS = 2500;
+
 	/** Sentinel widget/API error code when a Spark HTTP call times out. */
 	const ERROR_HTTP_TIMEOUT = 'http_timeout';
 
 	/** Sentinel widget/API error code for other Spark HTTP transport failures. */
 	const ERROR_HTTP_TRANSPORT = 'http_error';
+
+	/**
+	 * Per-request flag: a Spark transport call (connect/timeout) already failed this
+	 * request. Each widget/shortcode builds its own Core instance, so this static lets
+	 * later calls in the same page load fail fast instead of each waiting on the network.
+	 *
+	 * @var bool
+	 */
+	private static $transport_failing = false;
 
 	/**
 	 * Option that lists Spark/query transient keys for bulk deletes under external object cache.
@@ -120,6 +136,13 @@ class Core {
 	 * @return bool True if this request holds the lock.
 	 */
 	private function try_acquire_lock( $lock_key, $ttl_seconds, $wait_ms, $max_age ) {
+		// Don't steal a lock another request already holds (add-if-absent): if a fresh
+		// lock exists, become a waiter instead of starting a duplicate /session or query.
+		$existing = self::get_transient_uncached( $lock_key );
+		if ( is_array( $existing ) && isset( $existing['ts'] ) && ( time() - (int) $existing['ts'] ) < $max_age ) {
+			return false;
+		}
+
 		$lock_id = wp_generate_uuid4();
 		set_transient( $lock_key, array( 'id' => $lock_id, 'ts' => time() ), $ttl_seconds );
 		usleep( $wait_ms * 1000 );
@@ -140,23 +163,86 @@ class Core {
 	}
 
 	/**
-	 * Poll for a transient to be set by another request.
+	 * Read a transient from storage rather than this request's in-memory copy.
 	 *
-	 * @param string $transient_name Transient key.
+	 * Lock and waiter state is written by other requests while this one runs. Without a
+	 * persistent object cache, WordPress caches a missing option as missing for the rest of
+	 * the request ("notoptions"), so plain get_transient() polling would never see the lock
+	 * holder's result. Some Memcached drop-ins cache misses locally as well.
+	 *
+	 * @param string $transient Transient name.
+	 * @return mixed Transient value, or false when not set.
+	 */
+	private static function get_transient_uncached( $transient ) {
+		if ( wp_using_ext_object_cache() ) {
+			// $force refreshes the local copy from the backend before get_transient() reads it.
+			wp_cache_get( $transient, 'transient', true );
+			return get_transient( $transient );
+		}
+
+		$option     = '_transient_' . $transient;
+		$timeout    = '_transient_timeout_' . $transient;
+		$notoptions = wp_cache_get( 'notoptions', 'options' );
+		if ( is_array( $notoptions ) && ( isset( $notoptions[ $option ] ) || isset( $notoptions[ $timeout ] ) ) ) {
+			unset( $notoptions[ $option ], $notoptions[ $timeout ] );
+			wp_cache_set( 'notoptions', $notoptions, 'options' );
+		}
+		wp_cache_delete( $option, 'options' );
+		wp_cache_delete( $timeout, 'options' );
+
+		return get_transient( $transient );
+	}
+
+	/**
+	 * Poll for a transient set by the lock holder, bailing early if the holder records
+	 * a transport failure (so waiters don't hang the full timeout and then pile on with
+	 * their own network call during an outage).
+	 *
+	 * @param string $transient_name Transient key to wait for.
 	 * @param int    $max_wait_sec   Max seconds to wait.
 	 * @param int    $interval_ms    Milliseconds between checks.
-	 * @return mixed Transient value when found, or false.
+	 * @return mixed Transient value when found, or false (not found, or holder failed).
 	 */
-	private function wait_for_transient( $transient_name, $max_wait_sec, $interval_ms = 500 ) {
-		$deadline = time() + $max_wait_sec;
-		while ( time() < $deadline ) {
-			$value = get_transient( $transient_name );
+	private function wait_for_value_or_transport_failure( $transient_name, $max_wait_sec, $interval_ms = 250 ) {
+		$deadline = microtime( true ) + $max_wait_sec;
+		$baseline = (int) ( self::get_transient_uncached( 'flexmls_spark_transport_fail' ) ?: 0 );
+		do {
+			$value = self::get_transient_uncached( $transient_name );
 			if ( false !== $value && '' !== $value ) {
 				return $value;
 			}
+			$fail_at = (int) ( self::get_transient_uncached( 'flexmls_spark_transport_fail' ) ?: 0 );
+			if ( $fail_at > $baseline ) {
+				// The lock holder just failed to connect; stop waiting.
+				self::$transport_failing = true;
+				self::mark_response_uncacheable();
+				return false;
+			}
 			usleep( $interval_ms * 1000 );
-		}
+		} while ( microtime( true ) < $deadline );
 		return false;
+	}
+
+	/**
+	 * Record that a Spark transport call failed this request. Sets a per-request flag
+	 * (fast-fail for later calls in this page load) and a short cross-request marker
+	 * (lets waiters blocked on the lock bail out early).
+	 *
+	 * @return void
+	 */
+	private function note_transport_failure() {
+		self::$transport_failing = true;
+		set_transient( 'flexmls_spark_transport_fail', time(), 15 );
+	}
+
+	/**
+	 * Record that a Spark transport call succeeded, clearing the fast-fail state.
+	 *
+	 * @return void
+	 */
+	private function note_transport_success() {
+		self::$transport_failing = false;
+		delete_transient( 'flexmls_spark_transport_fail' );
 	}
 
 	/**
@@ -193,19 +279,180 @@ class Core {
 	 * @param callable $callback Receives no args; should call wp_remote_*.
 	 * @return mixed Return value of $callback.
 	 */
-	private function with_spark_http_timeouts( $callback ) {
-		$connect_timeout = self::HTTP_CONNECT_TIMEOUT;
-		$curl_handler    = function ( $handle ) use ( $connect_timeout ) {
+	private function with_spark_http_timeouts( $callback, $safe_to_resend = false ) {
+		$pool         = self::connection_pool();
+		$force_fresh  = false;
+		$curl_handler = function ( $handle ) use ( $pool, &$force_fresh ) {
 			if ( function_exists( 'curl_setopt' ) && ( is_resource( $handle ) || $handle instanceof \CurlHandle ) ) {
-				curl_setopt( $handle, CURLOPT_CONNECTTIMEOUT, $connect_timeout );
+				if ( defined( 'CURLOPT_CONNECTTIMEOUT_MS' ) ) {
+					curl_setopt( $handle, CURLOPT_CONNECTTIMEOUT_MS, self::HTTP_CONNECT_TIMEOUT_MS );
+				} else {
+					curl_setopt( $handle, CURLOPT_CONNECTTIMEOUT, (int) ceil( self::HTTP_CONNECT_TIMEOUT_MS / 1000 ) );
+				}
+				if ( null !== $pool ) {
+					// Reuse one TCP/TLS connection across the plugin's Spark calls so a
+					// page (and, on PHP 8.5+, a worker) does not open a new socket per call.
+					// Reduces NAT/ephemeral-port pressure on shared hosts (e.g. WP Engine).
+					curl_setopt( $handle, CURLOPT_SHARE, $pool );
+					if ( $force_fresh && defined( 'CURLOPT_FRESH_CONNECT' ) ) {
+						// Retry after a stale pooled connection: skip the dead socket.
+						curl_setopt( $handle, CURLOPT_FRESH_CONNECT, true );
+					}
+				}
 			}
 		};
 		add_action( 'http_api_curl', $curl_handler, 10, 1 );
 		try {
-			return $callback();
+			$response = $callback();
+			// Retry once on a failed connection (nothing was sent, so even a POST is
+			// safe to repeat). The fresh attempt gets a new source port / NAT mapping.
+			// Read/operation timeouts are not retried: the request may already be
+			// processing server-side.
+			if ( $this->is_connect_failure( $response ) ) {
+				error_log( '[Flexmls IDX] Spark connection failed, retrying once: ' . $response->get_error_message() );
+				$response = $callback();
+			} elseif ( $safe_to_resend && null !== $pool && $this->is_stale_reuse_failure( $response ) ) {
+				// A pooled keep-alive connection was dropped by the server/proxy and
+				// reused while dead (empty reply / recv failure). Safe to resend only
+				// for idempotent requests; force a brand-new connection this time.
+				error_log( '[Flexmls IDX] Spark reused connection was stale, retrying once: ' . $response->get_error_message() );
+				$force_fresh = true;
+				$response    = $callback();
+			}
+			return $response;
 		} finally {
 			remove_action( 'http_api_curl', $curl_handler, 10 );
 		}
+	}
+
+	/**
+	 * Whether a wp_remote_* response is a connection-establishment failure (as opposed
+	 * to a response/read timeout), i.e. safe to retry on a fresh connection.
+	 *
+	 * @param mixed $response Return value from wp_remote_*.
+	 * @return bool
+	 */
+	private function is_connect_failure( $response ) {
+		if ( ! is_wp_error( $response ) ) {
+			return false;
+		}
+		$message = (string) $response->get_error_message();
+		// cURL 7 = couldn't connect. cURL 28 is reused for both connect timeouts
+		// ("Connection timeout after N ms") and read timeouts ("Operation timed out
+		// after N ms"); only the connection-phase messages below are retried.
+		return 1 === preg_match( '/cURL error 7\b/i', $message )
+			|| 1 === preg_match( '/Connection tim(?:e|ed) ?out|Failed to connect|Could not resolve host|Resolving timed out|Immediate connect fail/i', $message );
+	}
+
+	/**
+	 * Whether a wp_remote_* response is a dropped/half-open reused keep-alive connection
+	 * (the server or a proxy closed an idle pooled socket). Retrying on a fresh
+	 * connection fixes these, but only for requests that are safe to re-send.
+	 *
+	 * @param mixed $response Return value from wp_remote_*.
+	 * @return bool
+	 */
+	private function is_stale_reuse_failure( $response ) {
+		if ( ! is_wp_error( $response ) ) {
+			return false;
+		}
+		$message = (string) $response->get_error_message();
+		return 1 === preg_match( '/cURL error (?:52|56)\b/i', $message )
+			|| 1 === preg_match( '/Empty reply from server|Recv failure|Send failure|Connection reset by peer|server hung up|GnuTLS recv error/i', $message );
+	}
+
+	/**
+	 * Mark the current response as non-cacheable after a Spark transport failure.
+	 *
+	 * When a Spark call times out or the connection fails, widgets fall back to the
+	 * "temporarily unavailable" message on an otherwise normal HTTP 200 page. Without
+	 * this, a page-cache plugin, the host (e.g. WP Engine), or a CDN (e.g. Cloudflare)
+	 * can cache that page and serve the transient failure to every visitor for minutes.
+	 *
+	 * Only called for transport failures (http_timeout / http_error), never for
+	 * API-level errors such as 1010/1015, which arrive as normal JSON responses.
+	 *
+	 * @return void
+	 */
+	private static function mark_response_uncacheable() {
+		static $done = false;
+		if ( $done ) {
+			return;
+		}
+		$done = true;
+
+		if ( ! apply_filters( 'flexmls_spark_nocache_on_failure', true ) ) {
+			return;
+		}
+
+		// Honored by WP Engine's full-page cache and common page-cache plugins when
+		// they finalise the request's output buffer at the end of the request.
+		if ( ! defined( 'DONOTCACHEPAGE' ) ) {
+			define( 'DONOTCACHEPAGE', true );
+		}
+
+		// If output has not started (e.g. a page-cache plugin is buffering the page),
+		// emit no-cache headers for the origin and any CDN that honors them. Guarded
+		// so we never trigger a "headers already sent" warning once the body renders.
+		if ( ! headers_sent() && function_exists( 'nocache_headers' ) ) {
+			nocache_headers();
+		}
+	}
+
+	/**
+	 * Shared cURL handle used to pool connections across the plugin's Spark requests.
+	 *
+	 * Returns null (reuse disabled, unchanged behaviour) when the
+	 * flexmls_spark_reuse_connections filter is false, when WordPress will not use
+	 * cURL for the request, or when the cURL/PHP build is too old to share connections.
+	 *
+	 * @return \CurlShareHandle|\CurlSharePersistentHandle|resource|null
+	 */
+	private static function connection_pool() {
+		static $share = false; // false = not yet initialised; null = unavailable.
+
+		if ( ! apply_filters( 'flexmls_spark_reuse_connections', true ) ) {
+			return null;
+		}
+		if ( ! self::wordpress_uses_curl() || ! defined( 'CURL_LOCK_DATA_CONNECT' ) ) {
+			return null;
+		}
+		if ( false !== $share ) {
+			return $share;
+		}
+
+		$shared = array( CURL_LOCK_DATA_CONNECT, CURL_LOCK_DATA_DNS );
+		if ( function_exists( 'curl_share_init_persistent' ) ) {
+			// PHP 8.5+: the handle survives between requests in the same worker,
+			// so connections can be reused across page loads, not just within one.
+			$share = curl_share_init_persistent( $shared );
+		} elseif ( function_exists( 'curl_share_init' ) && function_exists( 'curl_share_setopt' ) ) {
+			$share = curl_share_init();
+			foreach ( $shared as $data ) {
+				curl_share_setopt( $share, CURLSHOPT_SHARE, $data );
+			}
+		} else {
+			$share = null;
+		}
+
+		return $share;
+	}
+
+	/**
+	 * Whether WordPress will use its cURL transport for an outbound request.
+	 *
+	 * Mirrors the checks in \WpOrg\Requests\Transport\Curl::test(). When this is
+	 * false WordPress falls back to fsockopen, which cannot reuse connections and
+	 * would hang on a keep-alive header, so connection reuse must stay off.
+	 *
+	 * @return bool
+	 */
+	private static function wordpress_uses_curl() {
+		if ( ! function_exists( 'curl_init' ) || ! function_exists( 'curl_exec' ) || ! function_exists( 'curl_version' ) ) {
+			return false;
+		}
+		$version = curl_version();
+		return is_array( $version ) && isset( $version['features'] ) && ( CURL_VERSION_SSL & $version['features'] );
 	}
 
 	/**
@@ -220,8 +467,8 @@ class Core {
 		$this->api_base       = FMC_API_BASE;
 		$this->api_version    = FMC_API_VERSION;
 		$this->plugin_version = FMC_PLUGIN_VERSION;
-		$this->user_agent 	  = ( isset( $_SERVER['HTTP_USER_AGENT'] ) ) ? $_SERVER['HTTP_USER_AGENT'] : null;
-		$this->user_ip		  = ( isset( $_SERVER['REMOTE_ADDR'] ) ) ? $_SERVER['REMOTE_ADDR'] : null;
+		$this->user_agent 	  = isset( $_SERVER['HTTP_USER_AGENT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ) : null;
+		$this->user_ip		  = isset( $_SERVER['REMOTE_ADDR'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REMOTE_ADDR'] ) ) : null;
 
 		$this->last_error_code = null;
 		$this->last_error_mess = null;
@@ -234,6 +481,13 @@ class Core {
 			'X-WP-User-Agent' 		=> $this->user_agent,
 			'X-User-IP-Address'		=> $this->user_ip
 		);
+
+		// Keep the connection open for reuse only when the shared cURL pool is active.
+		// Without the pool (e.g. no cURL / fsockopen transport) WordPress sends
+		// "Connection: close"; forcing keep-alive there would stall every request.
+		if ( null !== self::connection_pool() ) {
+			$this->api_headers['Connection'] = 'keep-alive';
+		}
 	}
 
 	/**
@@ -360,7 +614,9 @@ class Core {
 		if ( ! wp_using_ext_object_cache() ) {
 			global $wpdb;
 			$transient_query = "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s LIMIT 250";
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $transient_query is a fixed string with %s placeholders, passed to $wpdb->prepare() on the next line.
 			$prepared_query  = $wpdb->prepare( $transient_query, '_transient_' . $wpdb->esc_like( $pattern ) . '%', '_transient_timeout_' . $wpdb->esc_like( $pattern ) . '%' );
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $prepared_query was just built by $wpdb->prepare() above.
 			$wpdb->query( $prepared_query );
 		}
 
@@ -410,6 +666,7 @@ class Core {
                 AND a.option_name NOT LIKE %s
                 AND b.option_name = CONCAT( '_transient_timeout_', SUBSTRING( a.option_name, 12 ) )
                 AND b.option_value < %d";
+			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- $sql is a fixed string with %s/%d placeholders, passed to $wpdb->prepare() here.
 			$wpdb->query( $wpdb->prepare( $sql, $wpdb->esc_like( '_transient_' . $pattern ) . '%', $wpdb->esc_like( '_transient_timeout_' . $pattern ) . '%', time() ) );
 		}
 
@@ -533,6 +790,16 @@ class Core {
 			delete_transient( 'flexmls_auth_token' );
 		}
 
+		// A transport call already failed this request. Don't retry the network on every
+		// widget; fail fast. Manual actions (Retry / Test Connection) still try.
+		if ( 'auto' === $context && self::$transport_failing ) {
+			$this->last_error_code = self::ERROR_HTTP_TIMEOUT;
+			if ( null === $this->last_error_mess || '' === (string) $this->last_error_mess ) {
+				$this->last_error_mess = __( 'Could not connect to the Flexmls API.', 'fmcdomain' );
+			}
+			return false;
+		}
+
 		if ( \FlexMLS\Admin\ConnectionPause::should_block_auto_session( $context ) ) {
 			\FlexMLS\Admin\ConnectionPause::sync_last_error_to_core( $this );
 			return false;
@@ -552,11 +819,18 @@ class Core {
 		);
 
 		if ( ! $have_lock ) {
-			$auth_token = $this->wait_for_transient( 'flexmls_auth_token', self::AUTH_POLL_MAX_WAIT );
-			if ( $auth_token && $this->cached_auth_token_is_usable( $auth_token ) ) {
+			$auth_token = $this->wait_for_value_or_transport_failure( 'flexmls_auth_token', self::AUTH_POLL_MAX_WAIT );
+			if ( is_array( $auth_token ) && $this->cached_auth_token_is_usable( $auth_token ) ) {
 				return $auth_token;
 			}
-			return $this->generate_auth_token( $context );
+			// Holder finished without a usable token (transport failure or gave up).
+			// Surface a fast failure instead of hanging and launching another /session.
+			$this->last_error_code = self::ERROR_HTTP_TIMEOUT;
+			if ( null === $this->last_error_mess || '' === (string) $this->last_error_mess ) {
+				$this->last_error_mess = __( 'Could not connect to the Flexmls API.', 'fmcdomain' );
+			}
+			self::mark_response_uncacheable();
+			return false;
 		}
 
 		$failures_timestamps = get_transient( 'flexmls_auth_failures_timestamps' ) ?: array();
@@ -573,11 +847,14 @@ class Core {
 							'timeout' => self::HTTP_TIMEOUT,
 						)
 					);
-				}
+				},
+				true // Creating a session is safe to resend if a pooled connection was stale.
 			);
 
 			if ( is_wp_error( $response ) ) {
 				$classified = $this->apply_http_wp_error( $response );
+				$this->note_transport_failure();
+				self::mark_response_uncacheable();
 				\FlexMLS\Admin\ConnectionPause::after_session_failure( 0, null, $classified['message'], $failures_timestamps, null );
 				return false;
 			}
@@ -589,6 +866,7 @@ class Core {
 				$auth_token = $decoded_response;
 				set_transient( 'flexmls_auth_token', $auth_token, $this->auth_token_cache_ttl( $auth_token ) );
 				delete_transient( 'flexmls_auth_failures_timestamps' );
+				$this->note_transport_success();
 				\FlexMLS\Admin\ConnectionPause::clear_state();
 				$this->release_lock( $lock_key );
 				return $auth_token;
@@ -982,6 +1260,19 @@ class Core {
 		// Account / entitlement / 1015 pause before using a cached session token.
 		\FlexMLS\Admin\ApiMessages::ensure_spark_account_bootstrap();
 
+		// Cache-first: serve a cached GET before requiring a session. The cache key
+		// excludes AuthToken/ApiSig (see get_transient_name), so it's session-independent.
+		// This keeps cached widgets working when a session or transport call is failing.
+		// Still skipped for a missing-WordPressIdx subscription, which must not serve.
+		if ( 'GET' === strtoupper( (string) $method ) && 'session' !== $service
+			&& ! \FlexMLS\Admin\ApiMessages::is_spark_api_blocked_missing_wordpress_idx_subscription( $service, $method ) ) {
+			$probe  = $this->prepare_request( $method, $service, $cache_time, $params, $post_data );
+			$cached = get_transient( 'flexmls_query_' . $probe['transient_name'] );
+			if ( false !== $cached && '' !== $cached ) {
+				return $cached;
+			}
+		}
+
 		// Try generating auth token only once.
 		$auth_token_generated = $this->generate_auth_token();
 
@@ -1019,11 +1310,23 @@ class Core {
 			);
 
 			if ( ! $have_lock ) {
-				$json = $this->wait_for_transient( $transient_name, self::QUERY_POLL_MAX_WAIT );
+				$json = $this->wait_for_value_or_transport_failure( $transient_name, self::QUERY_POLL_MAX_WAIT );
 				if ( false !== $json && '' !== $json ) {
 					return $json;
 				}
-				// Lock holder may have failed; fetch ourselves.
+				// If the network is already failing this request, don't pile on another
+				// call; surface a fast transport failure.
+				if ( self::$transport_failing ) {
+					return array(
+						'D' => array(
+							'Success' => false,
+							'Code'    => self::ERROR_HTTP_TIMEOUT,
+							'Message' => (string) $this->last_error_mess,
+						),
+						'http_code' => 0,
+					);
+				}
+				// Lock holder may have failed for a non-transport reason; fetch ourselves.
 				$json = $this->execute_request( $request, $post_data );
 			} else {
 				try {
@@ -1113,15 +1416,21 @@ class Core {
 			'timeout' => self::HTTP_TIMEOUT,
 		);
 
-		$response = $this->with_spark_http_timeouts(
+		// Only idempotent GETs are safe to resend after a stale pooled connection;
+		// a POST (e.g. a lead/contact submission) must not be silently repeated.
+		$safe_to_resend = ( 'GET' === strtoupper( (string) $request['method'] ) );
+		$response       = $this->with_spark_http_timeouts(
 			function () use ( $url, $args ) {
 				return wp_remote_request( $url, $args );
-			}
+			},
+			$safe_to_resend
 		);
 
 		// Handle request errors (timeouts, DNS, TLS, etc.).
 		if ( is_wp_error( $response ) ) {
 			$classified = $this->apply_http_wp_error( $response );
+			$this->note_transport_failure();
+			self::mark_response_uncacheable();
 			add_action( 'admin_notices', array( $this, 'admin_notices_api_connection_error' ) );
 			return array(
 				'D' => array(
@@ -1132,6 +1441,9 @@ class Core {
 				'http_code' => 0,
 			);
 		}
+
+		// A real HTTP response means the connection succeeded; clear fast-fail state.
+		$this->note_transport_success();
 
 		$json = json_decode( wp_remote_retrieve_body( $response ), true );
 

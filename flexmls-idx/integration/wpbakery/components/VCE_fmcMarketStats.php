@@ -22,9 +22,16 @@ class VCE_fmcMarketStats extends VCE_component {
 
     protected function setParams(){
 
-        if (!is_null($this->vars)){
-                extract($this->vars);
-        }
+        $vars = is_array($this->vars) ? $this->vars : array();
+        $stat_types = $vars['stat_types'] ?? null;
+        $title = $vars['title'] ?? null;
+        $title_description = $vars['title_description'] ?? null;
+        $width = $vars['width'] ?? null;
+        $height = $vars['height'] ?? null;
+        $chart_type = $vars['chart_type'] ?? null;
+        $type_options = $vars['type_options'] ?? null;
+        $property_type_options = $vars['property_type_options'] ?? null;
+        $location_slug = $vars['location_slug'] ?? null;
 
         $this->stat_types = $stat_types;
 

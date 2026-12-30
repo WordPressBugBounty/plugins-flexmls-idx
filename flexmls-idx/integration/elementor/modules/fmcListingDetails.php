@@ -11,7 +11,8 @@
         }
   
         protected function setControlls() {
-            extract($this->integration_control_vars());
+            $vars = $this->integration_control_vars();
+            $title = $vars['title'] ?? null;
 
             $this->add_control(
                 'listing',

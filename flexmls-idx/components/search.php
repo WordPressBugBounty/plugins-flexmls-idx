@@ -32,7 +32,10 @@ class fmcSearch_v1 extends fmcWidget {
   function jelly($args, $settings, $type) {
     global $fmc_api;
 
-    extract($args);
+    $before_widget = $args['before_widget'] ?? '';
+    $before_title = $args['before_title'] ?? '';
+    $after_title = $args['after_title'] ?? '';
+    $after_widget = $args['after_widget'] ?? '';
     $this->widget_settings = $settings;
 
     if ($type == "widget" && empty($settings['title']) && flexmlsConnect::use_default_titles()) {
@@ -876,7 +879,20 @@ class fmcSearch_v1 extends fmcWidget {
       )
     );
 
-    extract($all_fields[$field]);
+    $field_data = $all_fields[$field] ?? array();
+    $data_connect_field = $field_data['data_connect_field'] ?? null;
+    $field_label = $field_data['field_label'] ?? null;
+    $min_input_value = $field_data['min_input_value'] ?? null;
+    $min_input_name = $field_data['min_input_name'] ?? null;
+    $min_input_id = $field_data['min_input_id'] ?? null;
+    $min_data_connect_default = $field_data['min_data_connect_default'] ?? null;
+    $min_input_js = $field_data['min_input_js'] ?? null;
+    $max_input_value = $field_data['max_input_value'] ?? null;
+    $max_input_name = $field_data['max_input_name'] ?? null;
+    $max_input_id = $field_data['max_input_id'] ?? null;
+    $max_data_connect_default = $field_data['max_data_connect_default'] ?? null;
+    $max_input_js = $field_data['max_input_js'] ?? null;
+    $search_field = $field_data['search_field'] ?? null;
 
     ?>
 

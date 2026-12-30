@@ -129,7 +129,14 @@
 
            $market_stat_version = $this->get_market_stat_version();
 
-            extract($this->integration_control_vars());
+            $vars = $this->integration_control_vars();
+            $width = $vars['width'] ?? null;
+            $height = $vars['height'] ?? null;
+            $chart_type = $vars['chart_type'] ?? null;
+            $stat_types = $vars['stat_types'] ?? null;
+            $type_options = $vars['type_options'] ?? null;
+            $property_type_options = $vars['property_type_options'] ?? null;
+            $location_slug = $vars['location_slug'] ?? null;
 
             if ( ! isset( $width ) || '' === $width ) {
                 $width = 480;

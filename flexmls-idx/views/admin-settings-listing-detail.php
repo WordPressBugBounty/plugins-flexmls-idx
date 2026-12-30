@@ -16,6 +16,7 @@ $fmc_settings[ 'listing_detail_contact_on_closed' ] = isset( $fmc_settings[ 'lis
 $fmc_settings[ 'listing_detail_address_h1' ] = isset( $fmc_settings[ 'listing_detail_address_h1' ] ) ? (int) $fmc_settings[ 'listing_detail_address_h1' ] : 0;
 $fmc_settings[ 'v2_listing_photo_click_action' ] = ( isset( $fmc_settings[ 'v2_listing_photo_click_action' ] ) && in_array( $fmc_settings[ 'v2_listing_photo_click_action' ], array( 'detail', 'modal' ), true ) ) ? $fmc_settings[ 'v2_listing_photo_click_action' ] : 'modal';
 $fmc_settings[ 'v2_listing_photo_modal_provider' ] = ( isset( $fmc_settings[ 'v2_listing_photo_modal_provider' ] ) && in_array( $fmc_settings[ 'v2_listing_photo_modal_provider' ], array( 'auto', 'cbox', 'third_party', 'none' ), true ) ) ? $fmc_settings[ 'v2_listing_photo_modal_provider' ] : 'auto';
+$fmc_settings[ 'v2_listing_gallery_engine' ] = ( isset( $fmc_settings[ 'v2_listing_gallery_engine' ] ) && in_array( $fmc_settings[ 'v2_listing_gallery_engine' ], array( 'mosaic', 'filmstrip', 'swiper', 'owl' ), true ) ) ? $fmc_settings[ 'v2_listing_gallery_engine' ] : 'mosaic';
 $show_v2_photo_modal_provider = ( 'modal' === $fmc_settings['v2_listing_photo_click_action'] );
 
 $all_public_pages = get_posts( array(
@@ -108,6 +109,20 @@ $all_public_pages = is_array( $all_public_pages ) ? $all_public_pages : array();
 						<label for="listing_detail_address_h1"><input type="checkbox" name="fmc_settings[listing_detail_address_h1]" id="listing_detail_address_h1" value="1" <?php checked( $fmc_settings[ 'listing_detail_address_h1' ], 1 ); ?> /> Show the listing address as the page&#8217;s main heading (<code>&lt;h1&gt;</code>)</label>
 					</p>
 					<p class="description">Turn this on if your theme hides page titles on the listing detail page, so the page still has an <code>&lt;h1&gt;</code> heading for search engines. Leave it off if your theme already shows the page title, to avoid two <code>&lt;h1&gt;</code> headings.</p>
+				</td>
+			</tr>
+			<tr id="fmc-setting-v2-listing-detail-gallery-engine">
+				<th scope="row">
+					<label for="v2_listing_gallery_engine_mosaic">Version 2 Listing Photo Gallery</label>
+				</th>
+				<td>
+					<p>
+						<label for="v2_listing_gallery_engine_mosaic"><input type="radio" name="fmc_settings[v2_listing_gallery_engine]" id="v2_listing_gallery_engine_mosaic" value="mosaic" <?php checked( $fmc_settings[ 'v2_listing_gallery_engine' ], 'mosaic' ); ?>> Mosaic preview (large photo + side grid, View all photos)</label><br />
+						<label for="v2_listing_gallery_engine_filmstrip"><input type="radio" name="fmc_settings[v2_listing_gallery_engine]" id="v2_listing_gallery_engine_filmstrip" value="filmstrip" <?php checked( $fmc_settings[ 'v2_listing_gallery_engine' ], 'filmstrip' ); ?>> Filmstrip (large photo + horizontal thumbs along the bottom)</label><br />
+						<label for="v2_listing_gallery_engine_swiper"><input type="radio" name="fmc_settings[v2_listing_gallery_engine]" id="v2_listing_gallery_engine_swiper" value="swiper" <?php checked( $fmc_settings[ 'v2_listing_gallery_engine' ], 'swiper' ); ?>> Swiper slider (fixed-size gallery, counter, View all photos)</label><br />
+						<label for="v2_listing_gallery_engine_owl"><input type="radio" name="fmc_settings[v2_listing_gallery_engine]" id="v2_listing_gallery_engine_owl" value="owl" <?php checked( $fmc_settings[ 'v2_listing_gallery_engine' ], 'owl' ); ?>> Owl Carousel (previous / next only)</label>
+					</p>
+					<p class="description">Applies only to Version 2 listing detail pages. Mosaic shows a side grid preview; Filmstrip keeps a large photo with a scrollable thumbnail row underneath. After switching, clear any page/CDN cache if the gallery does not update.</p>
 				</td>
 			</tr>
 			<tr id="fmc-setting-v2-listing-detail-photo-action">

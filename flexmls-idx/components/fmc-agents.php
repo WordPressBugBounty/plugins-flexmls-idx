@@ -22,7 +22,10 @@ class fmcAgents extends fmcWidget {
     global $fmc_api;
     global $fmc_plugin_url;
 
-    extract($args);
+    $before_widget = $args['before_widget'] ?? '';
+    $before_title = $args['before_title'] ?? '';
+    $after_title = $args['after_title'] ?? '';
+    $after_widget = $args['after_widget'] ?? '';
     $custom_page = new flexmlsConnectAgentSearchResults($fmc_api);
     $custom_page->settings = $settings;
     $custom_page->input_source = 'shortcode';

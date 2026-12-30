@@ -24,7 +24,10 @@ class fmcLocationLinks extends fmcWidget {
 
   function jelly($args, $settings, $type) {
     global $fmc_api;
-    extract($args);
+    $before_widget = $args['before_widget'] ?? '';
+    $before_title = $args['before_title'] ?? '';
+    $after_title = $args['after_title'] ?? '';
+    $after_widget = $args['after_widget'] ?? '';
 
     //fixing locations to work with url - removing slashes WP-149
     $settings['locations'] = stripslashes($settings['locations']);

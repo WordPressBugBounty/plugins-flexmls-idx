@@ -2,7 +2,16 @@
 class FMCD_fmcSearchResults extends FMCD_module {
 
     public function get_fields() {
-       extract($this->module_info['vars']);
+       $vars = $this->module_info['vars'];
+       $office_roster = $vars['office_roster'] ?? null;
+       $api_links = $vars['api_links'] ?? null;
+       $source_options = $vars['source_options'] ?? null;
+       $api_property_type_options = $vars['api_property_type_options'] ?? null;
+       $special_neighborhood_title_ability = $vars['special_neighborhood_title_ability'] ?? null;
+       $display_options = $vars['display_options'] ?? null;
+       $display_day_options = $vars['display_day_options'] ?? null;
+       $sort_options = $vars['sort_options'] ?? null;
+       $listings_per_page_options = $vars['listings_per_page_options'] ?? null;
        $location = '';
 
       if(isset($office_roster)){

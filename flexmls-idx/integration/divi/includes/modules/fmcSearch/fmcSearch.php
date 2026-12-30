@@ -5,7 +5,19 @@ class FMCD_fmcSearch extends FMCD_module {
     protected $property_types;
 
     public function get_fields() {
-       extract($this->module_info['vars']);
+       $vars = $this->module_info['vars'];
+       $on_off_options = $vars['on_off_options'] ?? null;
+       $available_fields = $vars['available_fields'] ?? null;
+       $property_types = $vars['property_types'] ?? null;
+       $idx_links = $vars['idx_links'] ?? null;
+       $destination_options = $vars['destination_options'] ?? null;
+       $mls_allows_sold_searching = $vars['mls_allows_sold_searching'] ?? null;
+       $theme_options = $vars['theme_options'] ?? null;
+       $default_view_options = $vars['default_view_options'] ?? null;
+       $listings_per_page_options = $vars['listings_per_page_options'] ?? null;
+       $orientation_options = $vars['orientation_options'] ?? null;
+       $border_style_options = $vars['border_style_options'] ?? null;
+       $submit_button_options = $vars['submit_button_options'] ?? null;
 
        $on_off_options = $this->modify_on_off($on_off_options);
 

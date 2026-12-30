@@ -107,7 +107,17 @@
         }
 
         protected function setControlls() {
-            extract($this->integration_control_vars());
+            $vars = $this->integration_control_vars();
+            $available_fields = $vars['available_fields'] ?? null;
+            $idx_links = $vars['idx_links'] ?? null;
+            $destination_options = $vars['destination_options'] ?? null;
+            $property_types = $vars['property_types'] ?? null;
+            $theme_options = $vars['theme_options'] ?? null;
+            $default_view_options = $vars['default_view_options'] ?? null;
+            $listings_per_page_options = $vars['listings_per_page_options'] ?? null;
+            $orientation_options = $vars['orientation_options'] ?? null;
+            $border_style_options = $vars['border_style_options'] ?? null;
+            $submit_button_options = $vars['submit_button_options'] ?? null;
 
             $on_off_options = [
                 'label_on' => __( 'yes', 'plugin-name' ),

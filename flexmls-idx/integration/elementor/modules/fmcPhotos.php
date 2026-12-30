@@ -33,7 +33,24 @@
         }
   
         protected function setControlls() {
-            extract($this->integration_control_vars());
+            $vars = $this->integration_control_vars();
+            $additional_fields = $vars['additional_fields'] ?? null;
+            $idx_links = $vars['idx_links'] ?? null;
+            $agent = $vars['agent'] ?? null;
+            $title_description = $vars['title_description'] ?? null;
+            $title = $vars['title'] ?? null;
+            $horizontal = $vars['horizontal'] ?? null;
+            $vertical = $vars['vertical'] ?? null;
+            $image_size = $vars['image_size'] ?? null;
+            $auto_rotate = $vars['auto_rotate'] ?? null;
+            $source = $vars['source'] ?? null;
+            $property_type = $vars['property_type'] ?? null;
+            $location_slug = $vars['location_slug'] ?? null;
+            $display = $vars['display'] ?? null;
+            $days = $vars['days'] ?? null;
+            $sort = $vars['sort'] ?? null;
+            $destination = $vars['destination'] ?? null;
+            $send_to = $vars['send_to'] ?? null;
 
             $this->additional_fields = $additional_fields;
             // Front-end CSS generation runs setControlls() without Spark; slider max is 1–8 (WP-1392).

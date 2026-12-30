@@ -5,7 +5,8 @@ class FMCD_fmcAccount extends FMCD_module {
     private $additional_fields;
 
     public function get_fields() {
-       extract($this->module_info['vars']);
+       $vars = $this->module_info['vars'];
+       $additional_fields = $vars['additional_fields'] ?? null;
        $this->additional_fields = $additional_fields;
 
        return array(

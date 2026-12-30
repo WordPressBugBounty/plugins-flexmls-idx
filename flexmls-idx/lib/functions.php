@@ -37,12 +37,23 @@ function flexmls_add_shortcode( $tag, $callback ) {
  */
 function flexmls_render_safely( $context, $render, $before = '', $after = '' ) {
 	$ob_level = ob_get_level();
+	// Expose the render context (e.g. "[idx_search] shortcode") so widget_not_available() can label
+	// its troubleshooting output. Saved/restored so nested widgets/shortcodes stay correct.
+	$prev_context                      = flexmlsConnect::$rendering_context;
+	flexmlsConnect::$rendering_context = is_string( $context ) ? $context : '';
 	try {
 		return call_user_func( $render );
 	} catch ( \Throwable $e ) {
 		$detail = flexmls_recover_from_error( $context, $e, $ob_level );
 		// Same markup as flexmlsConnect::widget_not_available(); main.js logs data-flexmls-error to the console.
-		return $before . '<div class="flexmls-widget-unavailable" data-flexmls-error="' . esc_attr( $detail ) . '">This widget is temporarily unavailable. Please refresh the page or try again later.</div>' . $after;
+		// data-flexmls-debug carries benign troubleshooting identifiers (never credentials) for support.
+		$debug = array( 'widget' => (string) $context );
+		if ( defined( 'FMC_PLUGIN_VERSION' ) ) {
+			$debug['version'] = FMC_PLUGIN_VERSION;
+		}
+		return $before . '<div class="flexmls-widget-unavailable" data-flexmls-error="' . esc_attr( $detail ) . '" data-flexmls-debug="' . esc_attr( wp_json_encode( $debug ) ) . '">This widget is temporarily unavailable. Please refresh the page or try again later.</div>' . $after;
+	} finally {
+		flexmlsConnect::$rendering_context = $prev_context;
 	}
 }
 

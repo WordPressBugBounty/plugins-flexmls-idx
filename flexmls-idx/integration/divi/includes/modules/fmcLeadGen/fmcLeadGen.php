@@ -29,7 +29,12 @@ class FMCD_fmcLeadGen extends FMCD_module {
     } 
 
     public function get_fields() {
-        extract($this->module_info['vars']);
+        $vars = $this->module_info['vars'];
+        $title = $vars['title'] ?? null;
+        $title_description = $vars['title_description'] ?? null;
+        $success_message = $vars['success_message'] ?? null;
+        $buttontext = $vars['buttontext'] ?? null;
+        $use_captcha = $vars['use_captcha'] ?? null;
 
        $on_off_options = array(
            'on' => 'Yes',

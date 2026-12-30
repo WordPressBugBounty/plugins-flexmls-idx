@@ -5,6 +5,15 @@ class flexmlsConnect {
   /** Display label for StandardFields `BuyerOfficeName` when required in IDX Detail compliance. */
   const LISTING_DETAIL_SELLING_OFFICE_LABEL = 'Selling Office:';
 
+  /**
+   * Human-readable render context (e.g. "[idx_search] shortcode" or "fmcSearch widget") for the
+   * widget/shortcode currently rendering. Set by flexmls_render_safely() and read by
+   * widget_not_available() to label troubleshooting output. Not used for anything security-sensitive.
+   *
+   * @var string
+   */
+  public static $rendering_context = '';
+
   function __construct() {
   }
 
@@ -186,6 +195,9 @@ class flexmlsConnect {
     $return = "";
     \FlexMLS\Admin\ApiMessages::ensure_spark_account_bootstrap();
 
+    $last_error_code = isset($api->last_error_code) ? $api->last_error_code : null;
+    $last_error_mess = isset($api->last_error_mess) ? (string) $api->last_error_mess : '';
+
     if (is_array($args)) {
       $return .= isset($args['before_widget']) ? $args['before_widget'] : '';
       $return .= isset($args['before_title']) ? $args['before_title'] : '';
@@ -193,19 +205,22 @@ class flexmlsConnect {
       $return .= isset($args['after_title']) ? $args['after_title'] : '';
     }
 
+    // Benign troubleshooting identifiers (IDX Link ID, Saved Search ID, render context, error code,
+    // version) surfaced in the browser console by main.js, so support can diagnose from the public
+    // page without wp-admin access or the credential key. Never includes credentials or visitor PII.
+    $debug = self::widget_debug_carrier( $settings, $last_error_code );
+
     if ( isset( $api->wordpress_idx_entitlement_blocked ) && true === $api->wordpress_idx_entitlement_blocked ) {
       $message = is_admin()
         ? \FlexMLS\Admin\ApiMessages::widget_wordpress_idx_entitlement_admin_message()
         : \FlexMLS\Admin\ApiMessages::widget_wordpress_idx_subscription_blocked_public_message();
-      $return .= $message;
+      $return .= $message . $debug;
       if (is_array($args)) {
         $return .= isset($args['after_widget']) ? $args['after_widget'] : '';
       }
       return $return;
     }
 
-    $last_error_code = isset($api->last_error_code) ? $api->last_error_code : null;
-    $last_error_mess = isset($api->last_error_mess) ? (string) $api->last_error_mess : '';
     if ($last_error_code == 1500) {
       $message = "This widget requires a subscription to Flexmls&reg; IDX in order to work.  <a href=''>Buy Now</a>.";
     }
@@ -223,13 +238,75 @@ class flexmlsConnect {
       $message = '<div class="flexmls-widget-unavailable" data-flexmls-error="' . esc_attr( $detail ) . '">This widget is temporarily unavailable. Please refresh the page or try again later.</div>';
     }
 
-    $return .= $message;
+    $return .= $message . $debug;
 
     if (is_array($args)) {
       $return .= isset($args['after_widget']) ? $args['after_widget'] : '';
     }
 
     return $return;
+  }
+
+  /**
+   * Hidden element carrying benign troubleshooting identifiers for the browser console (read by
+   * main.js). Returns '' when there is nothing to report. Deliberately excludes API credentials and
+   * visitor PII — this data is visible to anyone who opens dev tools on the page.
+   *
+   * @param array|false $settings        Widget/shortcode settings (for the IDX Link ID).
+   * @param mixed       $last_error_code Spark D.Code, when available.
+   * @return string
+   */
+  protected static function widget_debug_carrier( $settings, $last_error_code ) {
+    $debug = self::widget_debug_data( $settings, $last_error_code );
+    if ( empty( $debug ) ) {
+      return '';
+    }
+    return '<span class="flexmls-widget-debug" hidden data-flexmls-debug="' . esc_attr( wp_json_encode( $debug ) ) . '"></span>';
+  }
+
+  /**
+   * Benign troubleshooting key/value pairs for widget_debug_carrier(). Best-effort: any lookup that
+   * needs the API is guarded, because the API may be the very thing that failed.
+   *
+   * @param array|false $settings
+   * @param mixed       $last_error_code
+   * @return array
+   */
+  protected static function widget_debug_data( $settings, $last_error_code ) {
+    $debug = array();
+
+    $context = is_string( self::$rendering_context ) ? trim( self::$rendering_context ) : '';
+    if ( '' !== $context ) {
+      $debug['widget'] = $context;
+    }
+
+    $link = ( is_array( $settings ) && isset( $settings['link'] ) ) ? trim( (string) $settings['link'] ) : '';
+    if ( '' !== $link ) {
+      $debug['link'] = $link;
+
+      // Saved Search ID when the IDX link is a saved search. "default" means "use the account default
+      // link" (no explicit id to resolve here), so only look up real link ids.
+      if ( 'default' !== $link ) {
+        try {
+          $details = self::get_idx_link_details( $link );
+          if ( is_array( $details ) && isset( $details['LinkType'] ) && 'SavedSearch' === $details['LinkType'] && ! empty( $details['SearchId'] ) ) {
+            $debug['savedSearch'] = (string) $details['SearchId'];
+          }
+        } catch ( \Throwable $e ) {
+          // Best-effort only; never let troubleshooting output block the error message.
+        }
+      }
+    }
+
+    if ( null !== $last_error_code && '' !== (string) $last_error_code ) {
+      $debug['code'] = (string) $last_error_code;
+    }
+
+    if ( defined( 'FMC_PLUGIN_VERSION' ) ) {
+      $debug['version'] = FMC_PLUGIN_VERSION;
+    }
+
+    return $debug;
   }
 
 
@@ -927,6 +1004,8 @@ class flexmlsConnect {
     if (flexmlsConnect::generate_nice_urls()) {
       $options = get_option('fmc_settings');
 
+      // flexmlsConnectPage::rel_canonical() declares the slashed URL; links must match it.
+      $return .= '/';
       if (count($params) > 0) {
         $return .= '?'. http_build_query($params);
       }

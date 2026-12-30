@@ -174,7 +174,10 @@ class fmcSearchResults extends fmcSearchResults_v1 {
 
 
 		// sets up $before_title, $after_title, $before_widget, $after_widget
-		extract($args);
+		$before_widget = $args['before_widget'] ?? '';
+		$before_title = $args['before_title'] ?? '';
+		$after_title = $args['after_title'] ?? '';
+		$after_widget = $args['after_widget'] ?? '';
 
 		if ($type == "widget" && empty($settings['title']) && flexmlsConnect::use_default_titles()) {
 			$settings['title'] = "Listings";

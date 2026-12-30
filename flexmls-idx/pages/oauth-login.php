@@ -18,7 +18,25 @@ class flexmlsConnectPageOAuthLogin {
 	    parse_str($URI['query'], $query_params);
 	}
 
+    // Pull the CSRF state nonce out of the returned state and strip it from the return URL so it
+    // isn't carried into the final redirect or the cart rebuild below. (WP-1446)
+    $state_nonce = '';
+    if ( isset( $query_params['fmc_oauth_state'] ) ) {
+      $state_nonce = $query_params['fmc_oauth_state'];
+      unset( $query_params['fmc_oauth_state'] );
+    }
+    $state = remove_query_arg( 'fmc_oauth_state', $state );
+
     if (!empty($code)) {
+      // Verify the state nonce before exchanging the code, to block OAuth login CSRF. (WP-1446)
+      if ( ! flexmlsConnectPortalUser::verify_oauth_state_nonce( $state_nonce ) ) {
+        error_log( 'Flexmls IDX: OAuth state nonce mismatch on callback; login rejected (WP-1446).' );
+        $fallback = home_url( '/' );
+        $safe     = wp_validate_redirect( $state, $fallback );
+        wp_safe_redirect( empty( $safe ) ? $fallback : $safe );
+        exit;
+      }
+
       $grant = $fmc_api_portal->Grant($code);
 
       if ($grant) {
@@ -64,6 +82,9 @@ class flexmlsConnectPageOAuthLogin {
           }
 
         }
+        // Single-use: the login succeeded, so retire this browser's state nonce. (WP-1446)
+        flexmlsConnectPortalUser::clear_oauth_state_nonce();
+
         // Same-site return only — reject off-site open redirects via OAuth state.
         $fallback = home_url( '/' );
         $state    = wp_validate_redirect( $state, $fallback );

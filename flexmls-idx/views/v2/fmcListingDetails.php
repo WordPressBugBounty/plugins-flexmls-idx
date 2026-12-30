@@ -12,10 +12,13 @@
       $v2_listing_photo_modal_provider = ( isset( $options['v2_listing_photo_modal_provider'] ) && in_array( $options['v2_listing_photo_modal_provider'], array( 'auto', 'cbox', 'third_party', 'none' ), true ) )
         ? $options['v2_listing_photo_modal_provider']
         : 'auto';
+      $v2_listing_gallery_engine = ( isset( $options['v2_listing_gallery_engine'] ) && in_array( $options['v2_listing_gallery_engine'], array( 'mosaic', 'filmstrip', 'swiper', 'owl' ), true ) )
+        ? $options['v2_listing_gallery_engine']
+        : 'mosaic';
       $show_v2_photo_modal_button = ( 'modal' === $v2_listing_photo_click_action ) && ( 'none' !== $v2_listing_photo_modal_provider );
 ?>
 <?php $listing_display_price = flexmlsConnect::format_listing_standard_price_display( $sf ); ?>
-<div class="flexmls-listing-details flexmls-v2-widget flexmls-widthchange-wrapper flexmls-body-font" data-v2-photo-click-action="<?php echo esc_attr( $v2_listing_photo_click_action ); ?>" data-v2-photo-modal-provider="<?php echo esc_attr( $v2_listing_photo_modal_provider ); ?>">
+<div class="flexmls-listing-details flexmls-v2-widget flexmls-widthchange-wrapper flexmls-body-font" data-v2-photo-click-action="<?php echo esc_attr( $v2_listing_photo_click_action ); ?>" data-v2-photo-modal-provider="<?php echo esc_attr( $v2_listing_photo_modal_provider ); ?>" data-v2-gallery-engine="<?php echo esc_attr( $v2_listing_gallery_engine ); ?>">
 	<?php $has_search_return = ! empty( $_GET['search_referral_url'] ); ?>
 	<div class="flexmls-actions-wrapper listing-section <?php echo $has_search_return ? 'has-return-button' : ''; ?>">
 		<?php if ( $has_search_return ) : ?>
@@ -52,19 +55,20 @@
 			</script>
 		<?php endif; ?>
 		<?php if ( $fmc_show_listing_lead_actions ) : ?>
-		<button class="flexmls-btn flexmls-btn-primary flexmls-primary-color-background" onclick="flexmls_connect.contactForm({
-			'title': 'Contact agent',
-			'subject': '<?php echo $one_line_address_add_slashes; ?> - MLS# <?php echo addslashes($sf['ListingId'])?> ',
-			'agentEmail': '<?php echo $this->contact_form_agent_email( $sf ); ?>',
-			'officeEmail': '<?php echo $this->contact_form_office_email( $sf ); ?>',
-			'phoneRequired': <?php echo $phone_req ? 'true' : 'false'; ?>,
-			'id': '<?php echo addslashes( $sf['ListingId'] ); ?>',
-			'listingId': '<?php echo addslashes( $sf['ListingId'] ?? '' ); ?>',
-			'listingKey': '<?php echo addslashes( $sf['ListingKey'] ?? '' ); ?>'
-		<?php if( isset($options['contact_disclaimer']) ) : ?>
-			,'disclaimer': '<?php echo esc_js(flexmlsConnect::get_contact_disclaimer()); ?>'
-		<?php endif; ?>
-		});">
+		<?php
+		$fmc_contact_args = array(
+			'title'         => 'Contact agent',
+			'subject'       => $one_line_address . ' - MLS# ' . ( $sf['ListingId'] ?? '' ) . ' ',
+			'phoneRequired' => (bool) $phone_req,
+			'id'            => $sf['ListingId'] ?? '',
+			'listingId'     => $sf['ListingId'] ?? '',
+			'listingKey'    => $sf['ListingKey'] ?? '',
+		);
+		if ( isset( $options['contact_disclaimer'] ) ) {
+			$fmc_contact_args['disclaimer'] = flexmlsConnect::get_contact_disclaimer();
+		}
+		?>
+		<button type="button" class="flexmls-btn flexmls-btn-primary flexmls-primary-color-background" data-flexmls-contact="<?php echo esc_attr( wp_json_encode( $fmc_contact_args ) ); ?>">
 			Contact agent
 		</button>
 		<div class="flexmls_connect__success_message" id="flexmls_connect__success_message<?php echo esc_attr( $sf['ListingId'] ); ?>" role="status" aria-live="polite"></div>
@@ -100,69 +104,392 @@
 		</div>
 	</div>
 	<?php if ( $count_photos > 0 ) : ?>
+		<?php
+		// Build ordered gallery slides (photos + public videos/vtours injected after the first photo).
+		$gallery_slides = array();
+		$first_photo_large = '';
+		$first_photo_thumb = '';
+		foreach ( ( $sf['Photos'] ?? array() ) as $index => $p ) {
+			if ( 0 === (int) $index ) {
+				$first_photo_large = isset( $p['UriLarge'] ) ? $p['UriLarge'] : '';
+				$first_photo_thumb = ! empty( $p['Uri300'] ) ? $p['Uri300'] : ( ! empty( $p['Uri640'] ) ? $p['Uri640'] : $first_photo_large );
+			}
+			if ( 1 === (int) $index ) {
+				if ( $count_videos > 0 ) {
+					foreach ( ( $sf['Videos'] ?? array() ) as $video ) {
+						if ( isset( $video['Privacy'] ) && 'Public' === $video['Privacy'] ) {
+							$gallery_slides[] = array(
+								'type'  => 'video',
+								'html'  => $this->iframe_from_html_or_url( $video['ObjectHtml'] ),
+								'thumb' => $first_photo_thumb,
+								'label' => __( 'Video', 'flexmls-idx' ),
+							);
+						}
+					}
+				}
+				if ( $count_tours > 0 ) {
+					foreach ( ( $sf['VirtualTours'] ?? array() ) as $vtour ) {
+						if ( isset( $vtour['Privacy'] ) && 'Public' === $vtour['Privacy'] ) {
+							$gallery_slides[] = array(
+								'type'  => 'vtour',
+								'uri'   => isset( $vtour['Uri'] ) ? $vtour['Uri'] : '',
+								'bg'    => $first_photo_large,
+								'thumb' => $first_photo_thumb,
+								'label' => __( 'Virtual Tour', 'flexmls-idx' ),
+							);
+						}
+					}
+				}
+			}
+			$img_alt_attr = '';
+			if ( ! empty( $p['Caption'] ) ) {
+				$img_alt_attr = $p['Caption'];
+			} elseif ( ! empty( $p['Name'] ) ) {
+				$img_alt_attr = $p['Name'];
+			} elseif ( ! empty( $one_line_address ) ) {
+				$img_alt_attr = $one_line_address;
+			} else {
+				$img_alt_attr = 'Photo for listing #' . $sf['ListingId'];
+			}
+			$thumb_src = ! empty( $p['Uri300'] ) ? $p['Uri300'] : ( ! empty( $p['Uri640'] ) ? $p['Uri640'] : $p['UriLarge'] );
+			$gallery_slides[] = array(
+				'type'  => 'photo',
+				'index' => (int) $index,
+				'src'   => $p['UriLarge'],
+				'thumb' => $thumb_src,
+				'alt'   => $img_alt_attr,
+				'label' => $img_alt_attr,
+			);
+		}
+		$gallery_slide_count   = count( $gallery_slides );
+		$use_mosaic_gallery    = ( 'mosaic' === $v2_listing_gallery_engine );
+		$use_filmstrip_gallery = ( 'filmstrip' === $v2_listing_gallery_engine );
+		$use_swiper_gallery    = ( 'swiper' === $v2_listing_gallery_engine );
+		$mosaic_photos         = array();
+		foreach ( $gallery_slides as $slide ) {
+			if ( 'photo' === $slide['type'] ) {
+				$mosaic_photos[] = $slide;
+			}
+		}
+		$mosaic_preview_photos = array_slice( $mosaic_photos, 0, 5 );
+		$mosaic_preview_count  = count( $mosaic_preview_photos );
+		$mosaic_side_photos    = array_slice( $mosaic_preview_photos, 1 );
+		$filmstrip_photos      = $mosaic_photos;
+		$filmstrip_photo_count = count( $filmstrip_photos );
+		?>
 		<div class="slideshow-wrapper listing-section">
 			<div class="flexmls-v2-slideshow-frame">
-				<?php if ( $show_v2_photo_modal_button ) : ?>
-					<button type="button" class="photo_click flexmls-v2-photo-modal-trigger flexmls-btn flexmls-btn-sm flexmls-primary-color-font" aria-label="<?php esc_attr_e( 'View larger photo', 'flexmls-idx' ); ?>" title="<?php esc_attr_e( 'View larger photo', 'flexmls-idx' ); ?>">
-						<svg class="flexmls-v2-photo-modal-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-							<polyline points="9,4 4,4 4,9" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="square" stroke-linejoin="miter" />
-							<polyline points="15,4 20,4 20,9" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="square" stroke-linejoin="miter" />
-							<polyline points="4,15 4,20 9,20" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="square" stroke-linejoin="miter" />
-							<polyline points="20,15 20,20 15,20" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="square" stroke-linejoin="miter" />
-						</svg>
-					</button>
-				<?php endif; ?>
-				<div id="listing-slideshow" class="owl-carousel">
-				<?php foreach ( ( $sf['Photos'] ?? array() ) as $index => $p ) : ?>
-					<?php if ( $index == 1 ) : ?>
-						<?php if ( $count_videos > 0 ) : ?>
-							<?php foreach ( ( $sf['Videos'] ?? array() ) as $video ) : ?>
-								<?php if ( $video['Privacy'] == "Public" ) : ?>
-									<div class="listing-image listing-video">
-										<?php echo $this->iframe_from_html_or_url( $video['ObjectHtml'] ); ?>
-									</div>
-								<?php endif; ?>
-							<?php endforeach; ?>
-						<?php endif; ?>
-						<?php if ( $count_tours > 0 ) : ?>
-							<?php foreach ( ( $sf['VirtualTours'] ?? array() ) as $vtour ) : ?>
-								<?php if ( $vtour['Privacy'] == "Public" ) : ?>
-									<?php $vt_bg_photo = $index - 1; ?>
-									<div class="listing-image listing-vtour" style="background-image: url('<?php echo $sf['Photos'][$vt_bg_photo]['UriLarge']; ?>');">
-										<div class="listing-vtour-card">
-											<h3>Virtual Tour</h3>
-										<a href="<?php echo $vtour['Uri']; ?>" target="_blank">
-											<div class="listing-vtour-card-link"><?php echo $vtour['Uri']; ?>
-											</div>							
-											<button class="flexmls-btn flexmls-btn-primary flexmls-primary-color-background">View Tour</button>
-										</a>
-										</div>
-									</div>
-								<?php endif; ?>
-							<?php endforeach; ?>
-						<?php endif; ?>
-					<?php endif; ?>
-
+				<?php if ( $use_mosaic_gallery ) : ?>
 					<?php
-					// Set alt value for ADA compliance
-					$img_alt_attr = '';
-					if ( !empty( $p['Caption'] ) ) {
-						$img_alt_attr = htmlspecialchars( $p['Caption'], ENT_QUOTES );
-					} elseif ( !empty( $p['Name'] ) ) {
-						$img_alt_attr = htmlspecialchars( $p['Name'], ENT_QUOTES );
-					} elseif ( !empty( $one_line_address ) ) {
-						$img_alt_attr = $one_line_address;
-					} else {
-						$img_alt_attr = "Photo for listing #" . $sf['ListingId'];
+					$mosaic_main_index = 0;
+					if ( ! empty( $mosaic_preview_photos[0] ) && isset( $mosaic_preview_photos[0]['index'] ) ) {
+						$mosaic_main_index = (int) $mosaic_preview_photos[0]['index'];
+					}
+					$mosaic_nav_count = count( $mosaic_photos );
+					?>
+					<div
+						id="listing-mosaic"
+						class="flexmls-v2-mosaic flexmls-v2-mosaic--count-<?php echo (int) $mosaic_preview_count; ?>"
+						data-active-list-index="0"
+						data-active-photo-index="<?php echo esc_attr( $mosaic_main_index ); ?>"
+						role="group"
+						aria-label="<?php esc_attr_e( 'Listing photo preview', 'flexmls-idx' ); ?>"
+					>
+						<?php if ( ! empty( $mosaic_preview_photos[0] ) ) : ?>
+							<?php $main_photo = $mosaic_preview_photos[0]; ?>
+							<div class="flexmls-v2-mosaic-tile flexmls-v2-mosaic-main">
+								<?php if ( $show_v2_photo_modal_button ) : ?>
+									<button
+										type="button"
+										class="flexmls-v2-mosaic-main-hit photo_click"
+										data-photo-index="<?php echo esc_attr( $main_photo['index'] ); ?>"
+										aria-label="<?php echo esc_attr( sprintf( __( 'View photo %d', 'flexmls-idx' ), (int) $main_photo['index'] + 1 ) ); ?>"
+									>
+										<img
+											class="flexmls-v2-mosaic-main-img"
+											src="<?php echo esc_url( $main_photo['src'] ); ?>"
+											data-src="<?php echo esc_url( $main_photo['src'] ); ?>"
+											data-thumb="<?php echo esc_url( ! empty( $main_photo['thumb'] ) ? $main_photo['thumb'] : $main_photo['src'] ); ?>"
+											data-photo-index="<?php echo esc_attr( $main_photo['index'] ); ?>"
+											fetchpriority="high"
+											decoding="async"
+											alt="<?php echo esc_attr( $main_photo['alt'] ); ?>"
+										/>
+									</button>
+								<?php else : ?>
+									<img
+										class="flexmls-v2-mosaic-main-img"
+										src="<?php echo esc_url( $main_photo['src'] ); ?>"
+										data-src="<?php echo esc_url( $main_photo['src'] ); ?>"
+										data-thumb="<?php echo esc_url( ! empty( $main_photo['thumb'] ) ? $main_photo['thumb'] : $main_photo['src'] ); ?>"
+										data-photo-index="<?php echo esc_attr( $main_photo['index'] ); ?>"
+										fetchpriority="high"
+										decoding="async"
+										alt="<?php echo esc_attr( $main_photo['alt'] ); ?>"
+									/>
+								<?php endif; ?>
+								<?php if ( $mosaic_nav_count > 1 ) : ?>
+									<button type="button" class="flexmls-v2-mosaic-nav flexmls-v2-mosaic-prev" aria-label="<?php esc_attr_e( 'Previous photo', 'flexmls-idx' ); ?>">&lsaquo;</button>
+									<button type="button" class="flexmls-v2-mosaic-nav flexmls-v2-mosaic-next" aria-label="<?php esc_attr_e( 'Next photo', 'flexmls-idx' ); ?>">&rsaquo;</button>
+								<?php endif; ?>
+								<div class="flexmls-v2-mosaic-toolbar">
+									<span class="flexmls-v2-mosaic-counter" aria-live="polite">1 / <?php echo (int) $mosaic_nav_count; ?></span>
+									<?php if ( $show_v2_photo_modal_button && $count_photos > 1 ) : ?>
+										<button type="button" class="photo_click flexmls-v2-mosaic-view-all" data-photo-index="<?php echo esc_attr( $main_photo['index'] ); ?>">
+											<svg class="flexmls-v2-mosaic-view-all-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+												<rect x="3" y="3" width="7" height="7" fill="none" stroke="currentColor" stroke-width="2" />
+												<rect x="14" y="3" width="7" height="7" fill="none" stroke="currentColor" stroke-width="2" />
+												<rect x="3" y="14" width="7" height="7" fill="none" stroke="currentColor" stroke-width="2" />
+												<rect x="14" y="14" width="7" height="7" fill="none" stroke="currentColor" stroke-width="2" />
+											</svg>
+											<?php
+											printf(
+												/* translators: %d: number of listing photos */
+												esc_html__( 'View all %d photos', 'flexmls-idx' ),
+												(int) $count_photos
+											);
+											?>
+										</button>
+									<?php endif; ?>
+								</div>
+							</div>
+						<?php endif; ?>
+						<?php if ( ! empty( $mosaic_side_photos ) ) : ?>
+							<div class="flexmls-v2-mosaic-side">
+								<?php foreach ( $mosaic_side_photos as $side_i => $side_photo ) : ?>
+									<button
+										type="button"
+										class="flexmls-v2-mosaic-tile flexmls-v2-mosaic-side-tile"
+										data-list-index="<?php echo esc_attr( $side_i + 1 ); ?>"
+										data-photo-index="<?php echo esc_attr( $side_photo['index'] ); ?>"
+										data-src="<?php echo esc_url( $side_photo['src'] ); ?>"
+										data-thumb="<?php echo esc_url( ! empty( $side_photo['thumb'] ) ? $side_photo['thumb'] : $side_photo['src'] ); ?>"
+										data-alt="<?php echo esc_attr( $side_photo['alt'] ); ?>"
+										aria-label="<?php echo esc_attr( sprintf( __( 'Show photo %d', 'flexmls-idx' ), (int) $side_photo['index'] + 1 ) ); ?>"
+										aria-current="false"
+									>
+										<img src="<?php echo esc_url( ! empty( $side_photo['thumb'] ) ? $side_photo['thumb'] : $side_photo['src'] ); ?>" loading="lazy" decoding="async" alt="<?php echo esc_attr( $side_photo['alt'] ); ?>" />
+									</button>
+								<?php endforeach; ?>
+							</div>
+						<?php endif; ?>
+					</div>
+					<?php
+					$mosaic_media_links = array();
+					foreach ( $gallery_slides as $slide ) {
+						if ( 'video' === $slide['type'] ) {
+							$mosaic_media_links[] = array(
+								'type'  => 'video',
+								'label' => __( 'Video', 'flexmls-idx' ),
+								'html'  => isset( $slide['html'] ) ? $slide['html'] : '',
+							);
+						} elseif ( 'vtour' === $slide['type'] ) {
+							$mosaic_media_links[] = array(
+								'type'  => 'vtour',
+								'label' => __( 'Virtual Tour', 'flexmls-idx' ),
+								'uri'   => isset( $slide['uri'] ) ? $slide['uri'] : '',
+							);
+						}
 					}
 					?>
-					<?php if ( 0 === $index ) : ?>
-						<img src="<?php echo esc_url( $p['UriLarge'] ); ?>" fetchpriority="high" decoding="async" data-photo-index="<?php echo esc_attr( $index ); ?>" alt="<?php echo esc_attr( $img_alt_attr ); ?>" />
-					<?php else : ?>
-						<img class="owl-lazy" data-src="<?php echo esc_url( $p['UriLarge'] ); ?>" data-photo-index="<?php echo esc_attr( $index ); ?>" alt="<?php echo esc_attr( $img_alt_attr ); ?>" />
+					<?php if ( ! empty( $mosaic_media_links ) ) : ?>
+						<div class="flexmls-v2-mosaic-media">
+							<?php foreach ( $mosaic_media_links as $media_i => $media ) : ?>
+								<?php if ( 'vtour' === $media['type'] && ! empty( $media['uri'] ) ) : ?>
+									<a class="flexmls-v2-mosaic-media-link flexmls-btn flexmls-btn-sm flexmls-btn-primary flexmls-primary-color-background" href="<?php echo esc_url( $media['uri'] ); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html( $media['label'] ); ?></a>
+								<?php elseif ( 'video' === $media['type'] ) : ?>
+									<details class="flexmls-v2-mosaic-media-video">
+										<summary class="flexmls-btn flexmls-btn-sm"><?php echo esc_html( $media['label'] ); ?><?php echo ( $media_i > 0 ) ? ' ' . (int) ( $media_i + 1 ) : ''; ?></summary>
+										<div class="flexmls-v2-mosaic-media-video-frame"><?php echo $media['html']; ?></div>
+									</details>
+								<?php endif; ?>
+							<?php endforeach; ?>
+						</div>
 					<?php endif; ?>
-				<?php endforeach; ?>
-				</div>
+				<?php elseif ( $use_filmstrip_gallery && ! empty( $filmstrip_photos ) ) : ?>
+					<?php $filmstrip_first = $filmstrip_photos[0]; ?>
+					<div id="listing-filmstrip" class="flexmls-v2-filmstrip" data-active-index="0" role="group" aria-label="<?php esc_attr_e( 'Listing photo filmstrip', 'flexmls-idx' ); ?>">
+						<div class="flexmls-v2-filmstrip-main">
+							<?php if ( $show_v2_photo_modal_button ) : ?>
+								<button
+									type="button"
+									class="flexmls-v2-filmstrip-main-hit photo_click"
+									data-photo-index="<?php echo esc_attr( $filmstrip_first['index'] ); ?>"
+									aria-label="<?php esc_attr_e( 'View larger photo', 'flexmls-idx' ); ?>"
+								>
+									<img
+										class="flexmls-v2-filmstrip-main-img"
+										src="<?php echo esc_url( $filmstrip_first['src'] ); ?>"
+										data-photo-index="<?php echo esc_attr( $filmstrip_first['index'] ); ?>"
+										fetchpriority="high"
+										decoding="async"
+										alt="<?php echo esc_attr( $filmstrip_first['alt'] ); ?>"
+									/>
+								</button>
+							<?php else : ?>
+								<img
+									class="flexmls-v2-filmstrip-main-img"
+									src="<?php echo esc_url( $filmstrip_first['src'] ); ?>"
+									data-photo-index="<?php echo esc_attr( $filmstrip_first['index'] ); ?>"
+									fetchpriority="high"
+									decoding="async"
+									alt="<?php echo esc_attr( $filmstrip_first['alt'] ); ?>"
+								/>
+							<?php endif; ?>
+							<?php if ( $filmstrip_photo_count > 1 ) : ?>
+								<button type="button" class="flexmls-v2-filmstrip-nav flexmls-v2-filmstrip-prev" aria-label="<?php esc_attr_e( 'Previous photo', 'flexmls-idx' ); ?>">&lsaquo;</button>
+								<button type="button" class="flexmls-v2-filmstrip-nav flexmls-v2-filmstrip-next" aria-label="<?php esc_attr_e( 'Next photo', 'flexmls-idx' ); ?>">&rsaquo;</button>
+							<?php endif; ?>
+							<div class="flexmls-v2-filmstrip-toolbar">
+								<span class="flexmls-v2-filmstrip-counter" aria-live="polite">1 / <?php echo (int) $filmstrip_photo_count; ?></span>
+								<?php if ( $show_v2_photo_modal_button && $filmstrip_photo_count > 1 ) : ?>
+									<button type="button" class="photo_click flexmls-v2-view-all-photos flexmls-btn flexmls-btn-sm" data-photo-index="<?php echo esc_attr( $filmstrip_first['index'] ); ?>">
+										<?php
+										printf(
+											/* translators: %d: number of listing photos */
+											esc_html__( 'View all %d photos', 'flexmls-idx' ),
+											(int) $count_photos
+										);
+										?>
+									</button>
+								<?php endif; ?>
+							</div>
+						</div>
+						<?php if ( $filmstrip_photo_count > 1 ) : ?>
+							<div class="flexmls-v2-filmstrip-thumbs" role="list">
+								<?php foreach ( $filmstrip_photos as $thumb_i => $thumb_photo ) : ?>
+									<button
+										type="button"
+										class="flexmls-v2-filmstrip-thumb<?php echo ( 0 === $thumb_i ) ? ' is-active' : ''; ?>"
+										role="listitem"
+										data-filmstrip-index="<?php echo esc_attr( $thumb_i ); ?>"
+										data-photo-index="<?php echo esc_attr( $thumb_photo['index'] ); ?>"
+										data-src="<?php echo esc_url( $thumb_photo['src'] ); ?>"
+										data-alt="<?php echo esc_attr( $thumb_photo['alt'] ); ?>"
+										aria-label="<?php echo esc_attr( sprintf( __( 'Show photo %d', 'flexmls-idx' ), $thumb_i + 1 ) ); ?>"
+										aria-current="<?php echo ( 0 === $thumb_i ) ? 'true' : 'false'; ?>"
+									>
+										<img src="<?php echo esc_url( ! empty( $thumb_photo['thumb'] ) ? $thumb_photo['thumb'] : $thumb_photo['src'] ); ?>" alt="" loading="lazy" decoding="async" />
+									</button>
+								<?php endforeach; ?>
+							</div>
+						<?php endif; ?>
+					</div>
+					<?php
+					$filmstrip_media_links = array();
+					foreach ( $gallery_slides as $slide ) {
+						if ( 'video' === $slide['type'] ) {
+							$filmstrip_media_links[] = array(
+								'type'  => 'video',
+								'label' => __( 'Video', 'flexmls-idx' ),
+								'html'  => isset( $slide['html'] ) ? $slide['html'] : '',
+							);
+						} elseif ( 'vtour' === $slide['type'] ) {
+							$filmstrip_media_links[] = array(
+								'type'  => 'vtour',
+								'label' => __( 'Virtual Tour', 'flexmls-idx' ),
+								'uri'   => isset( $slide['uri'] ) ? $slide['uri'] : '',
+							);
+						}
+					}
+					?>
+					<?php if ( ! empty( $filmstrip_media_links ) ) : ?>
+						<div class="flexmls-v2-mosaic-media">
+							<?php foreach ( $filmstrip_media_links as $media_i => $media ) : ?>
+								<?php if ( 'vtour' === $media['type'] && ! empty( $media['uri'] ) ) : ?>
+									<a class="flexmls-v2-mosaic-media-link flexmls-btn flexmls-btn-sm flexmls-btn-primary flexmls-primary-color-background" href="<?php echo esc_url( $media['uri'] ); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html( $media['label'] ); ?></a>
+								<?php elseif ( 'video' === $media['type'] ) : ?>
+									<details class="flexmls-v2-mosaic-media-video">
+										<summary class="flexmls-btn flexmls-btn-sm"><?php echo esc_html( $media['label'] ); ?><?php echo ( $media_i > 0 ) ? ' ' . (int) ( $media_i + 1 ) : ''; ?></summary>
+										<div class="flexmls-v2-mosaic-media-video-frame"><?php echo $media['html']; ?></div>
+									</details>
+								<?php endif; ?>
+							<?php endforeach; ?>
+						</div>
+					<?php endif; ?>
+				<?php else : ?>
+					<?php if ( $show_v2_photo_modal_button ) : ?>
+						<button type="button" class="photo_click flexmls-v2-photo-modal-trigger flexmls-btn flexmls-btn-sm flexmls-primary-color-font" aria-label="<?php esc_attr_e( 'View larger photo', 'flexmls-idx' ); ?>" title="<?php esc_attr_e( 'View larger photo', 'flexmls-idx' ); ?>">
+							<svg class="flexmls-v2-photo-modal-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+								<polyline points="9,4 4,4 4,9" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="square" stroke-linejoin="miter" />
+								<polyline points="15,4 20,4 20,9" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="square" stroke-linejoin="miter" />
+								<polyline points="4,15 4,20 9,20" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="square" stroke-linejoin="miter" />
+								<polyline points="20,15 20,20 15,20" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="square" stroke-linejoin="miter" />
+							</svg>
+						</button>
+					<?php endif; ?>
+
+					<?php if ( $use_swiper_gallery ) : ?>
+						<div id="listing-slideshow" class="swiper flexmls-v2-swiper">
+							<div class="swiper-wrapper">
+								<?php foreach ( $gallery_slides as $slide_i => $slide ) : ?>
+									<div class="swiper-slide<?php echo ( 'photo' !== $slide['type'] ) ? ' flexmls-v2-slide-' . esc_attr( $slide['type'] ) : ''; ?>">
+										<?php if ( 'video' === $slide['type'] ) : ?>
+											<div class="listing-image listing-video"><?php echo $slide['html']; ?></div>
+										<?php elseif ( 'vtour' === $slide['type'] ) : ?>
+											<div class="listing-image listing-vtour" style="background-image: url('<?php echo esc_url( $slide['bg'] ); ?>');">
+												<div class="listing-vtour-card">
+													<h3><?php esc_html_e( 'Virtual Tour', 'flexmls-idx' ); ?></h3>
+													<a href="<?php echo esc_url( $slide['uri'] ); ?>" target="_blank" rel="noopener noreferrer">
+														<div class="listing-vtour-card-link"><?php echo esc_html( $slide['uri'] ); ?></div>
+														<button type="button" class="flexmls-btn flexmls-btn-primary flexmls-primary-color-background"><?php esc_html_e( 'View Tour', 'flexmls-idx' ); ?></button>
+													</a>
+												</div>
+											</div>
+										<?php else : ?>
+											<?php if ( 0 === $slide_i ) : ?>
+												<img src="<?php echo esc_url( $slide['src'] ); ?>" fetchpriority="high" decoding="async" data-photo-index="<?php echo esc_attr( $slide['index'] ); ?>" alt="<?php echo esc_attr( $slide['alt'] ); ?>" />
+											<?php else : ?>
+												<img class="swiper-lazy" data-src="<?php echo esc_url( $slide['src'] ); ?>" data-photo-index="<?php echo esc_attr( $slide['index'] ); ?>" alt="<?php echo esc_attr( $slide['alt'] ); ?>" />
+												<div class="swiper-lazy-preloader"></div>
+											<?php endif; ?>
+										<?php endif; ?>
+									</div>
+								<?php endforeach; ?>
+							</div>
+							<div class="swiper-button-prev" aria-label="<?php esc_attr_e( 'Previous photo', 'flexmls-idx' ); ?>"></div>
+							<div class="swiper-button-next" aria-label="<?php esc_attr_e( 'Next photo', 'flexmls-idx' ); ?>"></div>
+							<div class="flexmls-v2-swiper-toolbar">
+								<div class="flexmls-v2-swiper-counter" aria-live="polite"></div>
+								<?php if ( $show_v2_photo_modal_button && $count_photos > 1 ) : ?>
+									<button type="button" class="photo_click flexmls-v2-view-all-photos flexmls-btn flexmls-btn-sm">
+										<?php
+										printf(
+											/* translators: %d: number of listing photos */
+											esc_html__( 'View all %d photos', 'flexmls-idx' ),
+											(int) $count_photos
+										);
+										?>
+									</button>
+								<?php endif; ?>
+							</div>
+						</div>
+					<?php else : ?>
+						<div id="listing-slideshow" class="owl-carousel">
+							<?php foreach ( $gallery_slides as $slide_i => $slide ) : ?>
+								<?php if ( 'video' === $slide['type'] ) : ?>
+									<div class="listing-image listing-video"><?php echo $slide['html']; ?></div>
+								<?php elseif ( 'vtour' === $slide['type'] ) : ?>
+									<div class="listing-image listing-vtour" style="background-image: url('<?php echo esc_url( $slide['bg'] ); ?>');">
+										<div class="listing-vtour-card">
+											<h3><?php esc_html_e( 'Virtual Tour', 'flexmls-idx' ); ?></h3>
+											<a href="<?php echo esc_url( $slide['uri'] ); ?>" target="_blank" rel="noopener noreferrer">
+												<div class="listing-vtour-card-link"><?php echo esc_html( $slide['uri'] ); ?></div>
+												<button type="button" class="flexmls-btn flexmls-btn-primary flexmls-primary-color-background"><?php esc_html_e( 'View Tour', 'flexmls-idx' ); ?></button>
+											</a>
+										</div>
+									</div>
+								<?php else : ?>
+									<?php if ( 0 === $slide_i ) : ?>
+										<img src="<?php echo esc_url( $slide['src'] ); ?>" fetchpriority="high" decoding="async" data-photo-index="<?php echo esc_attr( $slide['index'] ); ?>" alt="<?php echo esc_attr( $slide['alt'] ); ?>" />
+									<?php else : ?>
+										<img class="owl-lazy" data-src="<?php echo esc_url( $slide['src'] ); ?>" data-photo-index="<?php echo esc_attr( $slide['index'] ); ?>" alt="<?php echo esc_attr( $slide['alt'] ); ?>" />
+									<?php endif; ?>
+								<?php endif; ?>
+							<?php endforeach; ?>
+						</div>
+					<?php endif; ?>
+				<?php endif; ?>
 			</div>
 			<div class="flexmls_connect__hidden">
 				<?php foreach ( ( $sf['Photos'] ?? array() ) as $p ) : ?>
@@ -170,29 +497,322 @@
 				<?php endforeach; ?>
 			</div>
 		</div>
+		<?php if ( $use_mosaic_gallery ) : ?>
 		<script type="text/javascript">
 			jQuery( function () {
-				jQuery('#listing-slideshow').owlCarousel(
-					{
-						lazyLoad: true,
-						autoHeight: true,
-						nav: true,
-						dots: false,
-						center: true,
-						loop: true,
-						navText: [ "&lsaquo;", "&rsaquo;" ],
-						responsive: {
-							0: {
-								items: 1
-							},
-							600: {
-								items: 1
+				var $root = jQuery( '#listing-mosaic' );
+				if ( ! $root.length ) {
+					return;
+				}
+				var $mainImg = $root.find( '.flexmls-v2-mosaic-main-img' ).first();
+				var $mainHit = $root.find( '.flexmls-v2-mosaic-main-hit' );
+				var $viewAll = $root.find( '.flexmls-v2-mosaic-view-all' );
+				var $counter = $root.find( '.flexmls-v2-mosaic-counter' );
+				var $side = $root.find( '.flexmls-v2-mosaic-side' );
+				var $sideTiles = $root.find( '.flexmls-v2-mosaic-side-tile' );
+				var photos = [];
+				// Build from the existing hidden photo links to avoid fragile inline JSON.
+				jQuery( '.slideshow-wrapper .flexmls_connect__hidden a' ).each( function ( i ) {
+					var href = this.getAttribute( 'href' ) || '';
+					if ( ! href ) {
+						return;
+					}
+					photos.push( {
+						index: i,
+						src: href,
+						thumb: href,
+						alt: this.getAttribute( 'title' ) || ''
+					} );
+				} );
+				// Prefer smaller thumbs from the initial side tiles when available.
+				$sideTiles.each( function () {
+					var photoIndex = parseInt( jQuery( this ).attr( 'data-photo-index' ), 10 );
+					var thumb = jQuery( this ).attr( 'data-thumb' ) || jQuery( this ).find( 'img' ).attr( 'src' );
+					if ( ! isNaN( photoIndex ) ) {
+						if ( photos[ photoIndex ] ) {
+							if ( thumb ) {
+								photos[ photoIndex ].thumb = thumb;
 							}
 						}
 					}
-				);
+				} );
+				if ( $mainImg.length ) {
+					var mainIndex = parseInt( $mainImg.attr( 'data-photo-index' ), 10 );
+					var mainThumb = $mainImg.attr( 'data-thumb' );
+					if ( ! isNaN( mainIndex ) ) {
+						if ( photos[ mainIndex ] ) {
+							if ( mainThumb ) {
+								photos[ mainIndex ].thumb = mainThumb;
+							}
+						}
+					}
+				}
+				if ( ! $mainImg.length || ! photos.length ) {
+					return;
+				}
+				var slotCount = Math.min( 4, Math.max( 0, photos.length - 1 ) );
+				if ( slotCount > 0 ) {
+					if ( ! $side.length ) {
+						$side = jQuery( '<div class="flexmls-v2-mosaic-side"></div>' );
+						$root.append( $side );
+					}
+					while ( $sideTiles.length < slotCount ) {
+						$side.append(
+							jQuery( '<button/>', {
+								type: 'button',
+								'class': 'flexmls-v2-mosaic-tile flexmls-v2-mosaic-side-tile',
+								'aria-current': 'false'
+							} ).append(
+								jQuery( '<img/>', {
+									src: '',
+									alt: '',
+									loading: 'lazy',
+									decoding: 'async'
+								} )
+							)
+						);
+						$sideTiles = $side.find( '.flexmls-v2-mosaic-side-tile' );
+					}
+				}
+				var getNeighborIndexes = function ( activeListIndex ) {
+					var neighbors = [];
+					var offset = 1;
+					while ( neighbors.length < slotCount ) {
+						if ( neighbors.length >= photos.length - 1 ) {
+							break;
+						}
+						neighbors.push( ( activeListIndex + offset ) % photos.length );
+						offset += 1;
+					}
+					return neighbors;
+				};
+				var updateSideGrid = function ( activeListIndex ) {
+					if ( ! slotCount || ! $sideTiles.length ) {
+						return;
+					}
+					var neighbors = getNeighborIndexes( activeListIndex );
+					$sideTiles.each( function ( slot ) {
+						var $tile = jQuery( this );
+						if ( slot >= neighbors.length ) {
+							$tile.hide().attr( 'aria-hidden', 'true' );
+							return;
+						}
+						var photo = photos[ neighbors[ slot ] ];
+						if ( ! photo ) {
+							$tile.hide().attr( 'aria-hidden', 'true' );
+							return;
+						}
+						$tile.show().attr( {
+							'data-list-index': neighbors[ slot ],
+							'data-photo-index': photo.index,
+							'data-src': photo.src,
+							'data-thumb': photo.thumb || photo.src,
+							'data-alt': photo.alt || '',
+							'aria-label': 'Show photo ' + ( ( parseInt( photo.index, 10 ) || 0 ) + 1 ),
+							'aria-hidden': 'false',
+							'aria-current': 'false'
+						} ).removeClass( 'is-active' );
+						$tile.find( 'img' ).attr( {
+							src: photo.thumb || photo.src,
+							alt: photo.alt || ''
+						} );
+					} );
+				};
+				var setActive = function ( listIndex ) {
+					if ( listIndex < 0 ) {
+						listIndex = photos.length - 1;
+					}
+					if ( listIndex >= photos.length ) {
+						listIndex = 0;
+					}
+					var photo = photos[ listIndex ];
+					if ( ! photo ) {
+						return;
+					}
+					$mainImg.attr( {
+						src: photo.src,
+						alt: photo.alt || '',
+						'data-src': photo.src,
+						'data-thumb': photo.thumb || photo.src,
+						'data-photo-index': photo.index
+					} );
+					if ( $mainHit.length ) {
+						$mainHit.attr( 'data-photo-index', photo.index );
+					}
+					if ( $viewAll.length ) {
+						$viewAll.attr( 'data-photo-index', photo.index );
+					}
+					$root.attr( {
+						'data-active-list-index': listIndex,
+						'data-active-photo-index': photo.index
+					} );
+					if ( $counter.length ) {
+						$counter.text( ( listIndex + 1 ) + ' / ' + photos.length );
+					}
+					updateSideGrid( listIndex );
+				};
+				$root.on( 'click', '.flexmls-v2-mosaic-side-tile', function ( e ) {
+					e.preventDefault();
+					e.stopPropagation();
+					var listIndex = parseInt( jQuery( this ).attr( 'data-list-index' ), 10 );
+					if ( isNaN( listIndex ) || listIndex < 0 ) {
+						return;
+					}
+					setActive( listIndex );
+				} );
+				$root.on( 'click', '.flexmls-v2-mosaic-prev', function ( e ) {
+					e.preventDefault();
+					e.stopPropagation();
+					setActive( ( parseInt( $root.attr( 'data-active-list-index' ), 10 ) || 0 ) - 1 );
+				} );
+				$root.on( 'click', '.flexmls-v2-mosaic-next', function ( e ) {
+					e.preventDefault();
+					e.stopPropagation();
+					setActive( ( parseInt( $root.attr( 'data-active-list-index' ), 10 ) || 0 ) + 1 );
+				} );
+				updateSideGrid( 0 );
 			} );
 		</script>
+		<?php elseif ( $use_filmstrip_gallery ) : ?>
+		<script type="text/javascript">
+			jQuery( function () {
+				var $root = jQuery( '#listing-filmstrip' );
+				if ( ! $root.length ) {
+					return;
+				}
+				var $thumbs = $root.find( '.flexmls-v2-filmstrip-thumb' );
+				var $mainImg = $root.find( '.flexmls-v2-filmstrip-main-img' );
+				var $mainHit = $root.find( '.flexmls-v2-filmstrip-main-hit' );
+				var $viewAll = $root.find( '.flexmls-v2-view-all-photos' );
+				var $counter = $root.find( '.flexmls-v2-filmstrip-counter' );
+				var total = $thumbs.length;
+				if ( ! total ) {
+					return;
+				}
+				var setActive = function ( index ) {
+					if ( index < 0 ) {
+						index = total - 1;
+					}
+					if ( index >= total ) {
+						index = 0;
+					}
+					var $thumb = $thumbs.eq( index );
+					if ( ! $thumb.length ) {
+						return;
+					}
+					var src = $thumb.attr( 'data-src' );
+					var alt = $thumb.attr( 'data-alt' ) || '';
+					var photoIndex = $thumb.attr( 'data-photo-index' );
+					$thumbs.removeClass( 'is-active' ).attr( 'aria-current', 'false' );
+					$thumb.addClass( 'is-active' ).attr( 'aria-current', 'true' );
+					$mainImg.attr( {
+						src: src,
+						alt: alt,
+						'data-photo-index': photoIndex
+					} );
+					if ( $mainHit.length ) {
+						$mainHit.attr( 'data-photo-index', photoIndex );
+					}
+					if ( $viewAll.length ) {
+						$viewAll.attr( 'data-photo-index', photoIndex );
+					}
+					$root.attr( 'data-active-index', index );
+					$counter.text( ( index + 1 ) + ' / ' + total );
+					if ( $thumb[0] ) {
+						if ( $thumb[0].scrollIntoView ) {
+							$thumb[0].scrollIntoView( { behavior: 'smooth', inline: 'center', block: 'nearest' } );
+						}
+					}
+				};
+				$root.on( 'click', '.flexmls-v2-filmstrip-thumb', function () {
+					setActive( parseInt( jQuery( this ).attr( 'data-filmstrip-index' ), 10 ) || 0 );
+				} );
+				$root.on( 'click', '.flexmls-v2-filmstrip-prev', function ( e ) {
+					e.preventDefault();
+					e.stopPropagation();
+					setActive( ( parseInt( $root.attr( 'data-active-index' ), 10 ) || 0 ) - 1 );
+				} );
+				$root.on( 'click', '.flexmls-v2-filmstrip-next', function ( e ) {
+					e.preventDefault();
+					e.stopPropagation();
+					setActive( ( parseInt( $root.attr( 'data-active-index' ), 10 ) || 0 ) + 1 );
+				} );
+			} );
+		</script>
+		<?php elseif ( ! $use_mosaic_gallery ) : ?>
+		<script type="text/javascript">
+			jQuery( function () {
+				var $slideshow = jQuery( '#listing-slideshow' );
+				if ( ! $slideshow.length ) {
+					return;
+				}
+				var notifyChanged = function () {
+					$slideshow.trigger( 'flexmls:v2SlideshowChanged' );
+					if ( window.flexmls_connect ) {
+						if ( typeof flexmls_connect.updateV2PhotoModalTrigger === 'function' ) {
+							flexmls_connect.updateV2PhotoModalTrigger( jQuery( '.flexmls-listing-details.flexmls-v2-widget' ).first() );
+						}
+					}
+				};
+				<?php if ( $use_swiper_gallery ) : ?>
+				if ( typeof Swiper === 'undefined' ) {
+					return;
+				}
+				var slideCount = <?php echo (int) $gallery_slide_count; ?>;
+				var $counter = $slideshow.find( '.flexmls-v2-swiper-counter' );
+				var updateCounter = function ( swiper ) {
+					if ( ! $counter.length || ! swiper ) {
+						return;
+					}
+					var current = ( typeof swiper.realIndex === 'number' ? swiper.realIndex : swiper.activeIndex ) + 1;
+					$counter.text( current + ' / ' + slideCount );
+				};
+				var mainSwiper = new Swiper( '#listing-slideshow', {
+					spaceBetween: 0,
+					autoHeight: false,
+					loop: slideCount > 1,
+					watchOverflow: true,
+					navigation: {
+						nextEl: '#listing-slideshow .swiper-button-next',
+						prevEl: '#listing-slideshow .swiper-button-prev'
+					},
+					lazy: {
+						loadPrevNext: true,
+						loadOnTransitionStart: true
+					},
+					on: {
+						init: function () {
+							updateCounter( this );
+							notifyChanged();
+						},
+						slideChange: function () {
+							updateCounter( this );
+							notifyChanged();
+						}
+					}
+				} );
+				$slideshow.data( 'flexmlsSwiper', mainSwiper );
+				<?php else : ?>
+				$slideshow.owlCarousel( {
+					lazyLoad: true,
+					autoHeight: true,
+					nav: true,
+					dots: false,
+					center: true,
+					loop: true,
+					navText: [ '\u2039', '\u203A' ],
+					responsive: {
+						0: { items: 1 },
+						600: { items: 1 }
+					},
+					onInitialized: notifyChanged,
+					onChanged: notifyChanged,
+					onTranslated: notifyChanged
+				} );
+				<?php endif; ?>
+			} );
+		</script>
+		<?php endif; ?>
 	<?php endif; ?>
 
 	<div class="main-details-section listing-section">
@@ -266,11 +886,11 @@
 				$remarks_teaser = $remarks_long ? substr( $remarks_plain, 0, $remarks_limit ) : '';
 			?>
 			<div class="flexmls-description">
-				<span class="flexmls-description-teaser"><?php echo $remarks_long ? esc_html( $remarks_teaser ) : $remarks_full; ?></span>
+				<span class="flexmls-description-teaser"><?php echo $remarks_long ? esc_html( $remarks_teaser ) : wp_kses_post( $remarks_full ); ?></span>
 				<?php if ( $remarks_long ) : ?>
 					<span class="flexmls-description-ellipsis">...</span>
 					<a href="#" class="flexmls-description-read-more" aria-expanded="false">(Read more)</a>
-					<span class="flexmls-description-full" style="display:none;"><?php echo $remarks_full; ?></span>
+					<span class="flexmls-description-full" style="display:none;"><?php echo wp_kses_post( $remarks_full ); ?></span>
 				<?php endif; ?>
 			</div>
 			<?php if ( flexmlsConnect::is_not_blank_or_restricted( $sf['Supplement'] ?? '' ) ) : ?>
@@ -284,11 +904,11 @@
 				<div class="flexmls-supplement-wrapper">
 					<p class="flexmls-supplement">
 						<strong>Supplements:</strong>
-						<span class="flexmls-supplement-teaser"><?php echo $is_long ? esc_html( $supplement_teaser ) : $supplement_full; ?></span>
+						<span class="flexmls-supplement-teaser"><?php echo $is_long ? esc_html( $supplement_teaser ) : wp_kses_post( $supplement_full ); ?></span>
 						<?php if ( $is_long ) : ?>
 							<span class="flexmls-supplement-ellipsis">...</span>
 							<a href="#" class="flexmls-supplement-read-more" aria-expanded="false">(Read more)</a>
-							<span class="flexmls-supplement-full" style="display:none;"><?php echo $supplement_full; ?></span>
+							<span class="flexmls-supplement-full" style="display:none;"><?php echo wp_kses_post( $supplement_full ); ?></span>
 						<?php endif; ?>
 					</p>
 				</div>
@@ -637,7 +1257,7 @@
 								$fmc_docs_class = "class='fmc_document fmc_document_colorbox'";
 							}
 
-							echo "<div><a $fmc_docs_class value={$fmc_document['Uri']}><img src='{$fmc_file_image}' align='absmiddle' alt='View Document' title='View Document' /> {$fmc_document['Name']} &rsaquo;</a></div>";
+							echo '<div><a ' . $fmc_docs_class . ' value="' . esc_url( $fmc_document['Uri'] ) . '"><img src="' . esc_url( $fmc_file_image ) . '" align="absmiddle" alt="View Document" title="View Document" /> ' . esc_html( $fmc_document['Name'] ) . ' &rsaquo;</a></div>';
 						?>
 					<?php endif; ?>
 				<?php endforeach; ?>
@@ -691,7 +1311,10 @@
 					<?php endif; ?>
 
 					<?php if ( flexmlsConnect::mls_requires_agent_email_in_listing_details() ) : ?>
-						<?php echo " |  " . esc_html( $sf['ListAgentEmail'] ?? '' ); ?>
+						<?php
+						// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- antispambot() emits HTML entities to deter email harvesters; esc_html() would double-encode and break it.
+						echo " |  " . antispambot( sanitize_email( $sf['ListAgentEmail'] ?? '' ) );
+						?>
 					<?php endif; ?>
 
 				</span>
@@ -714,8 +1337,15 @@
 		<?php if ( ! flexmlsConnect::listing_detail_uses_ny_state_rules( $sf ) ) : ?>
 			<?php foreach ( $compList as $reqs ) : ?>
 				<?php if ( flexmlsConnect::is_not_blank_or_restricted( $reqs[1] ) ) : ?>
-					<?php if ( $reqs[0] != 'Listing Office:' && $reqs[0] != 'Listing Courtesy of' && $reqs[0] != 'Listing Agent:' && $reqs[0] != flexmlsConnect::LISTING_DETAIL_SELLING_OFFICE_LABEL && $reqs[0] != 'LOGO' ) : ?>
-						<div class="listing-req"><?php echo esc_html( $reqs[0] ); ?> <?php echo esc_html( $reqs[1] ); ?></div>
+					<?php if ( $reqs[0] != 'Listing Office:' && $reqs[0] != 'Listing Courtesy of' && $reqs[0] != 'Listing Agent:' && $reqs[0] != flexmlsConnect::LISTING_DETAIL_SELLING_OFFICE_LABEL && $reqs[0] != 'LOGO' && ! ( flexmlsConnect::mls_requires_agent_name_in_listing_details() && ( $reqs[0] === 'Agent Phone:' || $reqs[0] === 'Agent Email:' ) ) ) : ?>
+						<div class="listing-req"><?php echo esc_html( $reqs[0] ); ?> <?php
+						if ( stripos( (string) $reqs[0], 'email' ) !== false ) {
+							// phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- antispambot() emits HTML entities to deter email harvesters; esc_html() would double-encode and break it.
+							echo antispambot( sanitize_email( $reqs[1] ) );
+						} else {
+							echo esc_html( $reqs[1] );
+						}
+						?></div>
 					<?php endif; ?>
 				<?php endif; ?>
 			<?php endforeach; ?>
@@ -725,7 +1355,7 @@
 		    <?php if ( flexmlsConnect::is_not_blank_or_restricted( $sf['CompensationDisclaimer'] ) ) : ?>
 			<hr />
 			<div class="compensation-disclaimer">
-		    <?php echo $sf['CompensationDisclaimer']; ?>
+		    <?php echo wp_kses_post( $sf['CompensationDisclaimer'] ); ?>
 			</div>
 			<hr />
 		    <?php endif; ?>
@@ -733,13 +1363,13 @@
 
 		<?php if( flexmlsConnect::NAR_broker_attribution( $sf ) ) : ?>
 		<div class='listing-req'>Broker Attribution: 
-			<?php echo flexmlsConnect::NAR_broker_attribution( $sf ); ?>
+			<?php echo esc_html( flexmlsConnect::NAR_broker_attribution( $sf ) ); ?>
 		</div>
 		<hr />
 		<?php endif; ?>
 
 		<div class="disclosure-text">
-			<?php echo flexmlsConnect::get_big_idx_disclosure_text(); ?>
+			<?php echo wp_kses_post( flexmlsConnect::get_big_idx_disclosure_text() ); ?>
 		</div>
 		<hr />
 		
@@ -752,6 +1382,17 @@
 (function() {
 	var listingDetails = document.querySelector('.flexmls-listing-details.flexmls-v2-widget');
 	if (!listingDetails) return;
+	// Contact-agent CTA: read the (server-side escaped) args from the data attribute and open the contact form.
+	listingDetails.querySelectorAll('[data-flexmls-contact]').forEach(function (btn) {
+		btn.addEventListener('click', function () {
+			if (typeof flexmls_connect === 'undefined' || typeof flexmls_connect.contactForm !== 'function') {
+				return;
+			}
+			try {
+				flexmls_connect.contactForm(JSON.parse(btn.getAttribute('data-flexmls-contact')));
+			} catch (e) {}
+		});
+	});
 	function bindExpandableText(linkSelector, containerSelector, teaserSel, ellipsisSel, fullSel) {
 		listingDetails.querySelectorAll(linkSelector).forEach(function(link) {
 			link.addEventListener('click', function(e) {
@@ -781,7 +1422,11 @@
 	bindExpandableText('.flexmls-description-read-more', '.flexmls-description', '.flexmls-description-teaser', '.flexmls-description-ellipsis', '.flexmls-description-full');
 	bindExpandableText('.flexmls-supplement-read-more', '.flexmls-supplement', '.flexmls-supplement-teaser', '.flexmls-supplement-ellipsis', '.flexmls-supplement-full');
 	// Collapsible listing detail sections
-	var expandByDefault = listingDetails.querySelector('.features-section') && listingDetails.querySelector('.features-section').getAttribute('data-expand-sections') === '1';
+	var expandByDefault = false;
+	var featuresSection = listingDetails.querySelector('.features-section');
+	if ( featuresSection ) {
+		expandByDefault = featuresSection.getAttribute('data-expand-sections') === '1';
+	}
 	listingDetails.querySelectorAll('.flexmls-detail-section-toggle').forEach(function(section) {
 		var initiallyExpanded = section.getAttribute('data-initially-expanded') === '1';
 		var header = section.querySelector('.flexmls-detail-section-header');

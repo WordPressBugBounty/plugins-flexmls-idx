@@ -9,9 +9,10 @@ class VCE_fmcListingDetails extends VCE_component {
     }
 
     protected function setParams(){
-        if (!is_null($this->vars)){
-                extract($this->vars);
-        }
+        $vars = is_array($this->vars) ? $this->vars : array();
+        $title = $vars['title'] ?? null;
+        $param = $vars['param'] ?? null;
+        $value = $vars['value'] ?? null;
 
         $fmc_params = array(
             array(

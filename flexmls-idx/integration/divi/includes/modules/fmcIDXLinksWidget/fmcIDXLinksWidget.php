@@ -4,7 +4,10 @@ class FMCD_fmcIDXLinksWidget extends FMCD_module {
     private $api_links;
 
     public function get_fields() {
-       extract($this->module_info['vars']);
+       $vars = $this->module_info['vars'];
+       $api_links = $vars['api_links'] ?? null;
+       $default_view = $vars['default_view'] ?? null;
+       $possible_destinations = $vars['possible_destinations'] ?? null;
 
        $this->api_links = $this->modify_array($api_links, 'LinkId', 'Name');
 

@@ -182,7 +182,9 @@ class fmcWidget extends WP_Widget {
 	protected function render($path_to_view, $view_vars) {
 		if (file_exists($path_to_view)) {
 			if(is_array($view_vars)){
-				extract($view_vars);
+				// EXTR_SKIP: don't let view variables overwrite this method's own locals
+				// (e.g. $path_to_view, which the require() below depends on).
+				extract($view_vars, EXTR_SKIP);
 			}
 			ob_start();
 				require($path_to_view);

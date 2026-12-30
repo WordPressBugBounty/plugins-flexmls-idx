@@ -176,12 +176,8 @@ class OAuth extends Core {
 	}
 
 	public static function log_out(){
-		global $spark_oauth_global;
-		$spark_oauth_global = array();
-		if( isset( $_COOKIE[ 'spark_oauth' ] ) ){
-			\flexmlsConnectPortalUser::set_spark_oauth_cookie( '', time() - MONTH_IN_SECONDS );
-			unset( $_COOKIE[ 'spark_oauth' ] );
-		}
+		// Delete the server-side session record (WP-1445) and expire the cookie.
+		\flexmlsConnectPortalUser::clear_session();
 		return true;
 	}
 
